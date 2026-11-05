@@ -1,0 +1,14 @@
+# @khanecho/dsh-plugin-podgroups: host half is intentionally empty; the whole
+# feature lives in the browser (lib/client.js).
+#
+# The plugin adds a SECOND sidebar over the chat
+#   - opened from the RIGHT half of a workspace row (the left half keeps the
+#     shipped expand/collapse),
+#   - listing that workspace's named groups (optional color rule joining the
+#     group with its sessions), reorderable by their left grip,
+#   - every session row gains a hover button that sends the session to a group
+#     (fuzzy-filtered list), and a session that belongs to a group disappears
+#     from the normal workspace list.
+- insert:
+    - id: podgroups
+      name: '@khanecho/dsh-plugin-podgroups'

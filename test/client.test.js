@@ -1,0 +1,808 @@
+/**
+ * Браузерная половина podgroups: формат бандла, регистрация записей слотов,
+ * словари, нормализация localStorage и ЧИСТАЯ логика групп/членства, ради
+ * которой плагин и написан.
+ *
+ * Бандл грузится как в шелле — через `window.__ModuleLoader__.load` с
+ * подменённым `require` (настоящий react/react-dom, заглушка реестра слотов).
+ * Живая проверка DOM (перехват половины клика, второй сайдбар, поповер,
+ * скрытие строк) — страница харнесса, см. README; здесь доказано всё, что
+ * можно доказать без браузера.
+ *
+ * Запуск: node --test "test/*.test.js"
+ */
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+
+import * as React from 'react'
+import * as ReactDom from 'react-dom'
+import * as ReactDomServer from 'react-dom/server'
+
+const SOURCE = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+const PACKAGE = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+
+/** Окно, которое видит бандл: `window` — параметр фабрики, а не globalThis. */
+const WINDOW = { __ModuleLoader__: null, innerWidth: 1200, innerHeight: 800 }
+WINDOW.__ModuleLoader__ = { load: (definition) => { WINDOW.definition = definition } }
+
+/** Загрузить бандл и вернуть его exports. */
+function loadBundle(required = []) {
+  let captured
+  new Function('window', SOURCE)(WINDOW)
+  captured = WINDOW.definition
+  assert.ok(captured, 'бандл не вызвал window.__ModuleLoader__.load')
+  const exports = captured.factory((name) => {
+    required.push(name)
+    if (name === 'react') return React
+    if (name === 'react-dom') return ReactDom
+    throw new Error(`неожиданный модуль: ${name}`)
+  })
+  return { exports, definition: captured }
+}
+
+const { exports: bundle, definition } = loadBundle()
+const I = bundle.__internals
+
+describe('формат бандла', () => {
+  it('id равен имени пакета, а не короткому имени плагина', () => {
+    assert.equal(definition.id, PACKAGE.name)
+    assert.equal(definition.id, '@khanecho/dsh-plugin-podgroups')
+    assert.equal(typeof definition.factory, 'function')
+    assert.equal(PACKAGE.dsh.client.platform, 'web')
+    assert.equal(PACKAGE.exports['./client'], './lib/client.js')
+    assert.equal(PACKAGE.dsh.bundle.patch, './cordis.patch.yml')
+    assert.ok(PACKAGE.files.includes('lib/client.js'))
+  })
+
+  it('inject — только slots, без жёсткой связи с сервисами', () => {
+    assert.deepEqual(bundle.inject, ['slots'])
+    assert.equal(typeof bundle.apply, 'function')
+    assert.equal(bundle.name, 'podgroups')
+  })
+
+  it('запрашивает только react и react-dom', () => {
+    const required = []
+    loadBundle(required)
+    assert.deepEqual([...new Set(required)].sort(), ['react', 'react-dom'])
+  })
+})
+
+describe('словари', () => {
+  it('английский и русский наборы ключей совпадают', () => {
+    assert.deepEqual(Object.keys(I.EN).sort(), Object.keys(I.RU).sort())
+  })
+
+  it('все ключи, которые реально используются в коде, есть в словарях', () => {
+    const keys = new Set()
+    for (const match of SOURCE.matchAll(/(?<![A-Za-z])t\('([a-z][a-zA-Z.]*)'/g)) keys.add(match[1])
+    const dictionary = new Set(Object.keys(I.EN))
+    for (const key of keys) {
+      if (key === 'create' || key === 'group' || key === 'picker' || key === 'panel' || key === 'session' || key === 'row' || key === 'sort' || key === 'sort.') continue
+      assert.ok(dictionary.has(key), `нет ключа ${key}`)
+    }
+  })
+})
+
+describe('нормализация состояния', () => {
+  it('битое, дубли и ссылки на удалённые группы отбрасываются', () => {
+    const state = I.normalizeState({
+      v: 1,
+      workspaces: {
+        w1: {
+          groups: [
+            { id: 'g1', name: ' Release ', color: '#57b26a' },
+            { id: 'g1', name: 'dup', color: '#000000' },
+            { id: '', name: 'no id' },
+            { id: 'g2', name: '', color: 'not-a-color' },
+          ],
+          assignments: { s1: 'g1', s2: 'g2', s3: 'gone', s4: 'g1', '': 'g1' },
+        },
+        w2: 'not-an-object',
+      },
+    })
+    assert.deepEqual(state.workspaces.w1.groups, [
+      { id: 'g1', name: 'Release', color: '#57b26a' },
+      { id: 'g2', name: 'Group', color: null },
+    ])
+    assert.deepEqual(state.workspaces.w1.assignments, { s1: 'g1', s2: 'g2', s4: 'g1' })
+    assert.equal(state.workspaces.w2, undefined)
+  })
+
+  it('не-объект и отсутствие поля workspaces дают пустое состояние', () => {
+    assert.deepEqual(I.normalizeState(null), I.emptyState())
+    assert.deepEqual(I.normalizeState('x'), I.emptyState())
+    assert.deepEqual(I.normalizeState({ workspaces: null }), I.emptyState())
+  })
+})
+
+describe('fuzzy-фильтр', () => {
+  it('подпоследовательность находится, посторонняя строка — нет', () => {
+    assert.ok(I.fuzzyScore('rel', 'Release 1.2') > 0)
+    assert.equal(I.fuzzyScore('xyz', 'Release 1.2'), 0)
+    assert.equal(I.fuzzyScore('', 'anything'), 1)
+  })
+
+  it('непрерывное совпадение и начало строки ценятся выше', () => {
+    assert.ok(I.fuzzyScore('rel', 'Release') > I.fuzzyScore('rel', 'Bu-rel-ease'))
+  })
+
+  it('пустой фильтр сохраняет порядок, совпадения сортируются по оценке', () => {
+    const groups = [
+      { id: 'a', name: 'Infra' },
+      { id: 'b', name: 'Release 1.2' },
+      { id: 'c', name: 'Rel notes' },
+    ]
+    assert.deepEqual(I.filterGroups(groups, '').map((g) => g.id), ['a', 'b', 'c'])
+    const found = I.filterGroups(groups, 'rel').map((g) => g.id)
+    assert.deepEqual(found.slice().sort(), ['b', 'c'])
+    assert.deepEqual(I.filterGroups(groups, 'zzz'), [])
+  })
+})
+
+describe('операции над группами', () => {
+  const empty = I.emptyState()
+  const withGroup = I.addGroup(empty, 'w1', { id: 'g1', name: 'Release', color: '#57b26a' })
+
+  it('addGroup не трогает исходное состояние', () => {
+    assert.equal(empty.workspaces.w1, undefined)
+    assert.equal(withGroup.workspaces.w1.groups.length, 1)
+  })
+
+  it('assignToGroup назначает только существующей группе', () => {
+    const assigned = I.assignToGroup(withGroup, 'w1', 's1', 'g1')
+    assert.deepEqual(assigned.workspaces.w1.assignments, { s1: 'g1' })
+    const noop = I.assignToGroup(withGroup, 'w1', 's1', 'missing')
+    assert.equal(noop, withGroup)
+  })
+
+  it('clearAssignment снимает назначение', () => {
+    const assigned = I.assignToGroup(withGroup, 'w1', 's1', 'g1')
+    const cleared = I.clearAssignment(assigned, 'w1', 's1')
+    assert.deepEqual(cleared.workspaces.w1.assignments, {})
+  })
+
+  it('renameGroupIn и setGroupColorIn меняют только свою группу', () => {
+    const two = I.addGroup(withGroup, 'w1', { id: 'g2', name: 'Infra', color: null })
+    const renamed = I.renameGroupIn(two, 'w1', 'g1', 'Release 2.0')
+    assert.deepEqual(renamed.workspaces.w1.groups.map((g) => g.name), ['Release 2.0', 'Infra'])
+    const painted = I.setGroupColorIn(renamed, 'w1', 'g2', '#e06666')
+    assert.deepEqual(painted.workspaces.w1.groups.map((g) => g.color), ['#57b26a', '#e06666'])
+    const unpainted = I.setGroupColorIn(painted, 'w1', 'g2', 'bad')
+    assert.equal(unpainted.workspaces.w1.groups[1].color, null)
+  })
+
+  it('removeGroupIn возвращает её сессии в обычный вид', () => {
+    const assigned = I.assignToGroup(withGroup, 'w1', 's1', 'g1')
+    const removed = I.removeGroupIn(assigned, 'w1', 'g1')
+    assert.deepEqual(removed.workspaces.w1.groups, [])
+    assert.deepEqual(removed.workspaces.w1.assignments, {})
+  })
+
+  it('moveGroupIn переставляет без потери групп', () => {
+    const three = ['a', 'b', 'c'].reduce((state, id) => I.addGroup(state, 'w', { id: id, name: id, color: null }), empty)
+    assert.deepEqual(I.moveGroupIn(three, 'w', 'c', 0).workspaces.w.groups.map((g) => g.id), ['c', 'a', 'b'])
+    assert.deepEqual(I.moveGroupIn(three, 'w', 'a', 3).workspaces.w.groups.map((g) => g.id), ['b', 'c', 'a'])
+    assert.equal(I.moveGroupIn(three, 'w', 'a', 0), three)
+    assert.equal(I.moveGroupIn(three, 'w', 'missing', 2), three)
+  })
+})
+
+describe('членство и скрытие строк', () => {
+  function fixture() {
+    let state = I.emptyState()
+    state = I.addGroup(state, 'w1', { id: 'g1', name: 'Release', color: null })
+    state = I.addGroup(state, 'w2', { id: 'g2', name: 'Infra', color: null })
+    state = I.assignToGroup(state, 'w1', 's1', 'g1')
+    state = I.assignToGroup(state, 'w2', 's2', 'g2')
+    return state
+  }
+  const items = [
+    { workspaceId: 'w1', sessionIds: ['s1', 's3'] },
+    { workspaceId: 'w2', sessionIds: ['s2'] },
+  ]
+
+  it('прячет только назначенные сессии своего воркспейса', () => {
+    assert.deepEqual(I.hiddenSessionIds(fixture(), items).sort(), ['s1', 's2'])
+    assert.deepEqual(I.hiddenCss(['s1']), '[role="treeitem"][data-row-key="session:s1"]{display:none!important}')
+  })
+
+  it('уехавшая в другой воркспейс сессия не прячется', () => {
+    const moved = [
+      { workspaceId: 'w1', sessionIds: ['s3'] },
+      { workspaceId: 'w2', sessionIds: ['s1', 's2'] },
+    ]
+    assert.deepEqual(I.hiddenSessionIds(fixture(), moved), ['s2'])
+  })
+
+  it('pruneMoved снимает назначение уехавшей сессии и не трогает остальные', () => {
+    const moved = [
+      { workspaceId: 'w1', sessionIds: ['s3'] },
+      { workspaceId: 'w2', sessionIds: ['s1', 's2'] },
+    ]
+    const pruned = I.pruneMoved(fixture(), moved)
+    assert.deepEqual(pruned.workspaces.w1.assignments, {})
+    assert.deepEqual(pruned.workspaces.w2.assignments, { s2: 'g2' })
+    const stable = fixture()
+    assert.equal(I.pruneMoved(stable, items), stable)
+    assert.equal(I.pruneMoved(stable, null), stable)
+  })
+
+  it('без snapshot воркспейсов прячутся все валидные назначения', () => {
+    assert.deepEqual(I.hiddenSessionIds(fixture(), null).sort(), ['s1', 's2'])
+  })
+})
+
+describe('строки сессий группы', () => {
+  function fixture() {
+    let state = I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'G', color: null })
+    for (const id of ['a', 'b', 'c', 'd']) state = I.assignToGroup(state, 'w', id, 'g')
+    return state
+  }
+
+  it('blank-сессии отбрасываются, порядок по умолчанию — updatedAt', () => {
+    const entry = fixture().workspaces.w
+    const snapshot = {
+      byId: {
+        a: { title: ' A ', updatedAt: 10 },
+        b: { title: '', updatedAt: 30 },
+        c: { title: 'C', updatedAt: 20 },
+      },
+    }
+    const rows = I.buildSessionRows(entry, 'g', ['a', 'b', 'c', 'd'], snapshot, {}, 'updated')
+    assert.deepEqual(rows.map((row) => row.id), ['b', 'c', 'a'])
+    assert.equal(rows[0].title, 'b')
+  })
+
+  it('пустой title берёт displayTitle, и только потом id', () => {
+    const entry = { groups: [{ id: 'g', name: 'G', color: null }], assignments: { a: 'g', b: 'g' }, favorites: [], pinned: {} }
+    const rows = I.buildSessionRows(entry, 'g', ['a', 'b'], {
+      byId: {
+        a: { title: '', displayTitle: 'Сохранённое имя', updatedAt: 2 },
+        b: { title: '', displayTitle: '', updatedAt: 1 },
+      },
+    }, {}, 'updated')
+    assert.deepEqual(rows.map((row) => row.title), ['Сохранённое имя', 'b'])
+  })
+
+  it('отсутствующий snapshot не роняет список', () => {
+    const entry = fixture().workspaces.w
+    assert.deepEqual(I.buildSessionRows(entry, 'g', ['a'], null, {}, 'updated'), [])
+  })
+
+  it('порядок: по дате создания (реестр), по имени — без учёта регистра и чисел', () => {
+    const entry = fixture().workspaces.w
+    const snapshot = {
+      byId: {
+        a: { title: 'Session 10', updatedAt: 100 },
+        b: { title: 'session 2', updatedAt: 90 },
+        c: { title: 'Alpha', updatedAt: 80 },
+      },
+    }
+    const byCreated = I.buildSessionRows(entry, 'g', ['a', 'b', 'c'], snapshot, { a: 5, b: 50, c: 9 }, 'created')
+    assert.deepEqual(byCreated.map((row) => row.id), ['b', 'c', 'a'])
+    const byName = I.buildSessionRows(entry, 'g', ['a', 'b', 'c'], snapshot, {}, 'name')
+    assert.deepEqual(byName.map((row) => row.id), ['c', 'b', 'a'])
+  })
+
+  it('закреплённые всегда сверху, порядок внутри блоков — выбранный', () => {
+    const state = I.togglePinIn(fixture(), 'w', 'g', 'a')
+    const entry = state.workspaces.w
+    const snapshot = {
+      byId: {
+        a: { title: 'Zulu', updatedAt: 10 },
+        b: { title: 'Beta', updatedAt: 30 },
+        c: { title: 'Alpha', updatedAt: 20 },
+      },
+    }
+    const rows = I.buildSessionRows(entry, 'g', ['a', 'b', 'c'], snapshot, {}, 'name')
+    assert.deepEqual(rows.map((row) => row.id), ['a', 'c', 'b'])
+    assert.deepEqual(rows.map((row) => row.pinned), [true, false, false])
+  })
+
+  it('избранное показывает свои сессии и не пересекается с группами', () => {
+    let state = I.setFavoriteIn(fixture(), 'w', 'a', true)
+    state = I.setFavoriteIn(state, 'w', 'b', true)
+    const entry = state.workspaces.w
+    const snapshot = {
+      byId: {
+        a: { title: 'A', updatedAt: 10 },
+        b: { title: 'B', updatedAt: 30 },
+        c: { title: 'C', updatedAt: 20 },
+      },
+    }
+    const favorites = I.buildSessionRows(entry, I.FAV_KEY, ['a', 'b', 'c'], snapshot, {}, 'updated')
+    assert.deepEqual(favorites.map((row) => row.id), ['b', 'a'])
+    assert.deepEqual(favorites.map((row) => row.pinned), [false, false])
+    const group = I.buildSessionRows(entry, 'g', ['a', 'b', 'c'], snapshot, {}, 'updated')
+    assert.deepEqual(group.map((row) => row.id), ['c'])
+  })
+})
+
+describe('избранное и закрепления', () => {
+  const withGroup = () => I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'G' })
+
+  it('звезда добавляет в избранное и снимается повторно', () => {
+    const starred = I.setFavoriteIn(withGroup(), 'w', 's1', true)
+    assert.deepEqual(starred.workspaces.w.favorites, ['s1'])
+    assert.deepEqual(I.setFavoriteIn(starred, 'w', 's1', false).workspaces.w.favorites, [])
+  })
+
+  it('избранное и группа взаимоисключающие в обе стороны', () => {
+    const assigned = I.assignToGroup(withGroup(), 'w', 's1', 'g')
+    const starred = I.setFavoriteIn(assigned, 'w', 's1', true)
+    assert.deepEqual(starred.workspaces.w.assignments, {})
+    const back = I.assignToGroup(starred, 'w', 's1', 'g')
+    assert.deepEqual(back.workspaces.w.favorites, [])
+  })
+
+  it('pin ставится и снимается только участнику своей группы', () => {
+    const assigned = I.assignToGroup(withGroup(), 'w', 's1', 'g')
+    const pinned = I.togglePinIn(assigned, 'w', 'g', 's1')
+    assert.deepEqual(pinned.workspaces.w.pinned.g, ['s1'])
+    assert.equal(I.togglePinIn(pinned, 'w', 'g', 's1').workspaces.w.pinned.g, undefined)
+    assert.equal(I.togglePinIn(assigned, 'w', 'g', 'stranger'), assigned)
+  })
+
+  it('pin живёт в группе: перенос в другую группу его снимает', () => {
+    const pinned = I.togglePinIn(I.assignToGroup(withGroup(), 'w', 's1', 'g'), 'w', 'g', 's1')
+    const two = I.addGroup(pinned, 'w', { id: 'g2', name: 'G2' })
+    const moved = I.assignToGroup(two, 'w', 's1', 'g2')
+    assert.equal(moved.workspaces.w.pinned.g, undefined)
+    assert.equal(I.pinnedIdsOf(moved.workspaces.w, 'g2').length, 0)
+  })
+
+  it('pin работает и в избранном, а звезда снимает его', () => {
+    const starred = I.setFavoriteIn(withGroup(), 'w', 's1', true)
+    const pinned = I.togglePinIn(starred, 'w', I.FAV_KEY, 's1')
+    assert.deepEqual(pinned.workspaces.w.pinned[I.FAV_KEY], ['s1'])
+    assert.equal(I.setFavoriteIn(pinned, 'w', 's1', false).workspaces.w.pinned[I.FAV_KEY], undefined)
+  })
+
+  it('удаление группы уносит и её закрепления', () => {
+    const pinned = I.togglePinIn(I.assignToGroup(withGroup(), 'w', 's1', 'g'), 'w', 'g', 's1')
+    assert.deepEqual(I.removeGroupIn(pinned, 'w', 'g').workspaces.w.pinned, {})
+  })
+
+  it('избранное прячет сессии из обычного списка, но не пустые болванки', () => {
+    const state = I.setFavoriteIn(I.emptyState(), 'w1', 's1', true)
+    const items = [{ workspaceId: 'w1', sessionIds: ['s1', 's2'] }]
+    assert.deepEqual(I.hiddenSessionIds(state, items), ['s1'])
+    assert.deepEqual(I.hiddenSessionIds(state, items, new Set(['s1'])), [])
+  })
+
+  it('уехавшая в другой воркспейс сессия выпадает и из избранного, и из pin', () => {
+    let state = I.setFavoriteIn(I.emptyState(), 'w1', 's1', true)
+    state = I.togglePinIn(state, 'w1', I.FAV_KEY, 's1')
+    const pruned = I.pruneMoved(state, [{ workspaceId: 'w2', sessionIds: ['s1'] }])
+    assert.deepEqual(pruned.workspaces.w1.favorites, [])
+    assert.deepEqual(pruned.workspaces.w1.pinned, {})
+  })
+
+  it('нормализация отбрасывает мусор в избранном и закреплениях', () => {
+    const state = I.normalizeState({
+      workspaces: {
+        w: {
+          groups: [{ id: 'g', name: 'G' }],
+          assignments: { s1: 'g' },
+          favorites: ['s1', 's2', 's2', 7, ''],
+          pinned: { g: ['s1', 's2', 's1'], gone: ['s1'], [I.FAV_KEY]: ['s2'] },
+        },
+      },
+    })
+    assert.deepEqual(state.workspaces.w.favorites, ['s2'])
+    assert.deepEqual(state.workspaces.w.pinned, { g: ['s1'], [I.FAV_KEY]: ['s2'] })
+  })
+})
+
+describe('порядок группы', () => {
+  const withGroup = () => I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'G' })
+
+  it('порядок свой у каждой группы, по умолчанию — updated', () => {
+    const two = I.addGroup(withGroup(), 'w', { id: 'g2', name: 'G2' })
+    const sorted = I.setGroupSortIn(two, 'w', 'g', 'name')
+    assert.equal(I.sortOf(sorted, 'w', 'g'), 'name')
+    assert.equal(I.sortOf(sorted, 'w', 'g2'), 'updated')
+    assert.equal(I.setGroupSortIn(two, 'w', 'g', 'nope'), two)
+  })
+
+  it('мусор и чужие группы в карте порядков отбрасываются', () => {
+    const state = I.normalizeState({
+      workspaces: { w: { groups: [{ id: 'g', name: 'G' }], assignments: {} } },
+      sorts: {
+        'w\u0000g': 'name',
+        'w\u0000gone': 'created',
+        'x\u0000g': 'name',
+        broken: 'name',
+        'w\u0000g2': 7,
+      },
+    })
+    assert.deepEqual(state.sorts, { 'w\u0000g': 'name' })
+  })
+})
+
+describe('дата создания и реестр первого появления', () => {
+  it('createdFor: поле ядра, реестр, затем updatedAt', () => {
+    assert.equal(I.createdFor({ createdAt: 9, updatedAt: 7 }, 'a', { a: 3 }), 9)
+    assert.equal(I.createdFor({ updatedAt: 7 }, 'a', { a: 3 }), 3)
+    assert.equal(I.createdFor({ updatedAt: 7 }, 'a', {}), 7)
+    assert.equal(I.createdFor(undefined, 'a', {}), 0)
+  })
+
+  it('rememberSeen пишет только новые сессии и выбрасывает исчезнувшие id', () => {
+    const state = I.rememberSeen(I.emptyState(), { byId: { a: { updatedAt: 111 }, b: { createdAt: 222, updatedAt: 999 } } }, 0)
+    assert.deepEqual(state.seen, { a: 111, b: 222 })
+    // тот же набор — тот же объект; исчезнувший id выбрасывается
+    assert.equal(I.rememberSeen(state, { byId: { a: { updatedAt: 5 }, b: { updatedAt: 6 } } }, 0), state)
+    assert.deepEqual(I.rememberSeen(state, { byId: { b: { updatedAt: 1 } } }, 0).seen, { b: 222 })
+  })
+
+  it('старые сессии не записываются, свежие — записываются', () => {
+    const snapshot = { byId: { old: { updatedAt: 5000 }, fresh: { updatedAt: 1000000 } } }
+    const state = I.rememberSeen(I.emptyState(), snapshot, 1000000)
+    assert.deepEqual(state.seen, { fresh: 1000000 })
+  })
+
+  it('пустой или отсутствующий snapshot реестр не чистит', () => {
+    const state = I.rememberSeen(I.emptyState(), { byId: { a: { updatedAt: 1 } } }, 0)
+    assert.equal(I.rememberSeen(state, { byId: {} }, 0), state)
+    assert.equal(I.rememberSeen(state, null), state)
+  })
+})
+
+describe('геометрия поповера', () => {
+  function withWindow(width, height, fn) {
+    const before = [WINDOW.innerWidth, WINDOW.innerHeight]
+    WINDOW.innerWidth = width
+    WINDOW.innerHeight = height
+    try { return fn() } finally {
+      WINDOW.innerWidth = before[0]
+      WINDOW.innerHeight = before[1]
+    }
+  }
+
+  it('снизу, прижатым к правому краю кнопки и в пределах окна', () => {
+    withWindow(1200, 800, () => {
+      const placement = I.pickerPlacement({ left: 900, right: 940, top: 100, bottom: 120 })
+      assert.equal(placement.top, 126)
+      assert.equal(placement.left, 940 - placement.width)
+      assert.ok(placement.left >= 8)
+    })
+  })
+
+  it('если снизу мало места — открывается вверх', () => {
+    withWindow(1200, 600, () => {
+      const placement = I.pickerPlacement({ left: 100, right: 130, top: 540, bottom: 560 })
+      assert.equal(placement.top, undefined)
+      assert.equal(placement.bottom, 600 - 540 + 6)
+    })
+  })
+
+  it('измеренная высота: поповер не вылезает за низ окна', () => {
+    withWindow(1200, 600, () => {
+      const placement = I.pickerPlacement({ left: 900, right: 940, top: 400, bottom: 424 }, 120)
+      assert.equal(placement.top, 430)
+      assert.equal(placement.bottom, undefined)
+    })
+  })
+
+  it('длинный список при нехватке места сверху ограничивается maxHeight', () => {
+    withWindow(1200, 600, () => {
+      const placement = I.pickerPlacement({ left: 900, right: 940, top: 300, bottom: 324 }, 500)
+      assert.equal(placement.top, undefined)
+      assert.ok(placement.maxHeight >= 120)
+      assert.ok(placement.maxHeight <= 300)
+    })
+  })
+
+  it('якорь вне окна — повод закрыть поповер, нулевой прямоугольник — нет', () => {
+    assert.equal(I.anchorVisible({ left: 10, right: 30, top: 10, bottom: 30 }, 1200, 800), true)
+    assert.equal(I.anchorVisible({ left: 10, right: 30, top: -40, bottom: -8 }, 1200, 800), false)
+    assert.equal(I.anchorVisible({ left: 10, right: 30, top: 810, bottom: 842 }, 1200, 800), false)
+    assert.equal(I.anchorVisible({ left: 0, right: 0, top: 0, bottom: 0 }, 1200, 800), true)
+  })
+
+  it('одинаковое положение не вызывает лишнюю перерисовку', () => {
+    const a = { left: 8, top: 100, width: 268 }
+    assert.equal(I.samePlacement(a, { left: 8, top: 100, width: 268 }), true)
+    assert.equal(I.samePlacement(a, { left: 8, top: 101, width: 268 }), false)
+    assert.equal(I.samePlacement(null, null), true)
+  })
+
+  it('узкое окно не выносит поповер за левый край', () => {
+    withWindow(300, 800, () => {
+      const placement = I.pickerPlacement({ left: 260, right: 290, top: 10, bottom: 30 })
+      assert.ok(placement.left >= 8)
+      assert.ok(placement.width <= 276)
+    })
+  })
+})
+
+describe('поповер не мигает', () => {
+  it('фокус в поле фильтра ставится без прокрутки, автофокуса нет', () => {
+    const start = SOURCE.indexOf('function SendToGroupButton')
+    const end = SOURCE.indexOf('function OverlayEntry', start)
+    const picker = SOURCE.slice(start, end)
+    assert.match(picker, /focus\(\{ preventScroll: true \}\)/)
+    assert.doesNotMatch(picker, /\bautoFocus:/)
+  })
+
+  it('scroll и resize пересчитывают положение, а не закрывают поповер', () => {
+    const start = SOURCE.indexOf('function onScroll')
+    assert.ok(start > 0)
+    const end = SOURCE.indexOf('window.addEventListener(\'resize\'', start)
+    const handler = SOURCE.slice(start, end)
+    assert.doesNotMatch(handler, /closePicker/)
+    assert.match(handler, /schedule\(\)/)
+  })
+
+  it('закрытие по прокрутке — только когда якорь уехал за край окна', () => {
+    const start = SOURCE.indexOf('function reposition')
+    const end = SOURCE.indexOf('function schedule', start)
+    const body = SOURCE.slice(start, end)
+    assert.match(body, /anchorVisible\(/)
+    assert.match(body, /closePicker\(\)/)
+  })
+
+  it('клик из портала не всплывает в строку сессии', () => {
+    assert.match(SOURCE, /onClick: function \(event\) \{ event\.stopPropagation\(\) \}/)
+  })
+})
+
+/**
+ * Поддельный клиентский контекст: записывает дырки слотов и регистрации,
+ * отдаёт сервисы через `get`, как это делает cordis.
+ */
+function fakeCtx(services = {}) {
+  const registrations = []
+  const holes = []
+  const effects = []
+  const slots = {
+    inject(hole, callback) { holes.push(hole); return callback() },
+    register(definition, component) { registrations.push({ definition, component }); return () => {} },
+  }
+  const ctx = {
+    slots,
+    get(name) { return name === 'slots' ? slots : services[name] },
+    inject(names, callback) {
+      if (names.every((key) => services[key] !== undefined || key === 'slots')) callback(ctx)
+      return () => {}
+    },
+    effect(factory, label) { effects.push(label); if (typeof factory === 'function') factory(); return () => {} },
+  }
+  return { ctx, registrations, holes, effects }
+}
+
+describe('карточка настроек в менеджере плагинов', () => {
+  it('регистрируется в plugins.row.config под точным ключом строки', () => {
+    const { ctx, registrations, holes } = fakeCtx()
+    bundle.apply(ctx)
+    assert.ok(holes.includes('plugins.row.config'))
+    const card = registrations.find((entry) => entry.definition.name === 'plugins.row.config')
+    assert.ok(card, 'карточка не зарегистрирована')
+    assert.equal(card.definition.key, '@khanecho/dsh-plugin-podgroups#podgroups')
+    assert.equal(card.definition.key, I.ROW_KEY)
+    assert.equal(card.definition.order, 0)
+    assert.equal(typeof card.component, 'function')
+  })
+
+  it('apply не расширяет inject и не требует новых модулей', () => {
+    const required = []
+    const { exports: fresh } = loadBundle(required)
+    assert.deepEqual(fresh.inject, ['slots'])
+    assert.deepEqual([...new Set(required)].sort(), ['react', 'react-dom'])
+  })
+
+  it('summary — одна строка без органов управления, page — ползунок', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const { ctx, registrations } = fakeCtx()
+    bundle.apply(ctx)
+    const card = registrations.find((entry) => entry.definition.name === 'plugins.row.config')
+    const summary = renderToStaticMarkup(React.createElement(card.component, { view: 'summary' }))
+    assert.match(summary, /Groups panel/)
+    assert.doesNotMatch(summary, /<input/)
+    assert.doesNotMatch(summary, /<button/)
+    const page = renderToStaticMarkup(React.createElement(card.component, { view: 'page' }))
+    assert.match(page, /<input[^>]*type="range"/)
+    assert.match(page, /min="30"/)
+    assert.match(page, /max="100"/)
+    assert.match(page, /<button/)
+  })
+
+  it('страница работает без form: настройки живут в localStorage', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const { ctx, registrations } = fakeCtx()
+    bundle.apply(ctx)
+    const card = registrations.find((entry) => entry.definition.name === 'plugins.row.config')
+    assert.doesNotThrow(() => renderToStaticMarkup(React.createElement(card.component, { view: 'page', form: undefined })))
+  })
+})
+
+describe('непрозрачность второго сайдбара', () => {
+  const reset = () => I.groupsStore.set(I.emptyState())
+
+  it('настройка по умолчанию — сплошная панель, старый формат читается', () => {
+    assert.equal(I.emptyState().settings.sidebarOpacity, 1)
+    assert.equal(I.normalizeState({ workspaces: {} }).settings.sidebarOpacity, 1)
+    const legacy = I.normalizeState({ v: 1, workspaces: { w1: { groups: [], assignments: {} } } })
+    assert.deepEqual(legacy.settings, { sidebarOpacity: 1 })
+  })
+
+  it('мусор и выход за границы прижимаются к 0.3…1', () => {
+    assert.equal(I.normalizeState({ settings: { sidebarOpacity: 'nope' } }).settings.sidebarOpacity, 1)
+    assert.equal(I.normalizeState({ settings: { sidebarOpacity: 0.1 } }).settings.sidebarOpacity, 0.3)
+    assert.equal(I.normalizeState({ settings: { sidebarOpacity: 7 } }).settings.sidebarOpacity, 1)
+    assert.equal(I.normalizeState({ settings: { sidebarOpacity: 0.55 } }).settings.sidebarOpacity, 0.55)
+    assert.equal(I.normalizeState({ settings: null }).settings.sidebarOpacity, 1)
+  })
+
+  it('сеттер прижимает значение и сохраняет его', () => {
+    reset()
+    const writes = []
+    const original = globalThis.localStorage
+    globalThis.localStorage = { getItem: () => null, setItem: (key, value) => writes.push([key, value]) }
+    try {
+      I.setSidebarOpacity(0.05)
+      assert.equal(I.settingsOf(I.groupsStore.get()).sidebarOpacity, 0.3)
+      I.setSidebarOpacity(9)
+      assert.equal(I.settingsOf(I.groupsStore.get()).sidebarOpacity, 1)
+      I.setSidebarOpacity(0.65)
+      assert.equal(I.settingsOf(I.groupsStore.get()).sidebarOpacity, 0.65)
+      I.setSidebarOpacity('nonsense')
+      assert.equal(I.settingsOf(I.groupsStore.get()).sidebarOpacity, 0.65)
+      assert.equal(writes.length, 3)
+      assert.equal(JSON.parse(writes[2][1]).settings.sidebarOpacity, 0.65)
+    } finally {
+      globalThis.localStorage = original
+      reset()
+    }
+  })
+
+  it('правки групп не теряют настройки', () => {
+    const state = I.normalizeState({
+      workspaces: { w1: { groups: [{ id: 'g1', name: 'One' }], assignments: { s1: 'g1' } } },
+      settings: { sidebarOpacity: 0.5 },
+    })
+    const added = I.addGroup(state, 'w1', { id: 'g2', name: 'Two' })
+    assert.equal(added.settings.sidebarOpacity, 0.5)
+    const renamed = I.renameGroupIn(state, 'w1', 'g1', 'Renamed')
+    assert.equal(renamed.settings.sidebarOpacity, 0.5)
+    const moved = I.pruneMoved(state, [{ workspaceId: 'w2', sessionIds: ['s1'] }])
+    assert.equal(moved.settings.sidebarOpacity, 0.5)
+    assert.equal(moved.workspaces.w1.assignments.s1, undefined)
+  })
+
+  it('фон панели: сплошной при 100%, color-mix при меньшем значении', () => {
+    assert.equal(I.panelBackground(1), undefined)
+    const half = I.panelBackground(0.5)
+    assert.match(half, /color-mix\(in srgb,/)
+    assert.match(half, /50%/)
+    assert.match(half, /transparent/)
+    assert.match(I.panelBackground(0.2), /30%/)
+    assert.equal(I.opacityPercent(0.5), 50)
+  })
+})
+
+describe('избранное, pin и порядок в интерфейсе', () => {
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
+  it('карточка избранного — без грipа, переименования, цвета и удаления', () => {
+    const favorites = slice('function renderFavorites', 'function renderGroup')
+    assert.match(favorites, /panel\.favorites/)
+    assert.match(favorites, /renderSortSelect\(FAV_KEY/)
+    assert.doesNotMatch(favorites, /pod-grip/)
+    assert.doesNotMatch(favorites, /group\.delete|group\.rename|group\.color/)
+    assert.doesNotMatch(favorites, /data-pod-group/)
+  })
+
+  it('порядок выбирается селектором с тремя подписями', () => {
+    assert.match(SOURCE, /className: 'pod-sort'/)
+    assert.match(SOURCE, /SORT_MODES\.map/)
+    assert.match(SOURCE, /t\('sort\.' \+ mode\)/)
+    assert.match(SOURCE, /setGroupSort\(workspaceId, groupId, event\.target\.value\)/)
+  })
+
+  it('pin — отдельная кнопка строки с состоянием', () => {
+    assert.match(SOURCE, /className: 'pod-session-pin'/)
+    assert.match(SOURCE, /togglePin\(workspaceId, groupId, row\.id\)/)
+    assert.match(SOURCE, /'data-pinned': row\.pinned \? 'true' : 'false'/)
+  })
+
+  it('звезда и «в группу» — две записи одной полосы действий', () => {
+    const { ctx, registrations } = fakeCtx()
+    bundle.apply(ctx)
+    const rows = registrations.filter((entry) => entry.definition.name === 'sidebar.workspaces.session.row.action')
+    assert.deepEqual(rows.map((entry) => entry.definition.id).sort(), ['podgroups-fav', 'podgroups-send'])
+    const fav = rows.find((entry) => entry.definition.id === 'podgroups-fav')
+    assert.equal(fav.definition.order, 240)
+    assert.ok(fav.definition.order < rows.find((entry) => entry.definition.id === 'podgroups-send').definition.order)
+  })
+
+  it('поповер предлагает избранное первой строкой', () => {
+    assert.match(SOURCE, /\[favoritesItem\]\.concat\(entry\.groups\)/)
+    assert.match(SOURCE, /groupId === FAV_KEY\) setFavorite\(workspaceId, sessionId, true\)/)
+  })
+})
+
+describe('CSS-контракт', () => {
+  it('левая половина никак не тронута: делитель — только подсказка', () => {
+    assert.match(I.CSS, /\[data-row-key\^="workspace:"\]\{position:relative\}/)
+    assert.match(I.CSS, /\[data-row-key\^="workspace:"\]::after\{[^}]*pointer-events:none/)
+    assert.doesNotMatch(I.CSS, /\[data-row-key\^="workspace:"\](?!::after)[^{]*\{[^}]*cursor/)
+  })
+
+  it('панель прижата к первому сайдбару и рисуется поверх', () => {
+    assert.match(I.CSS, /\.pod-host\{position:absolute;top:0;bottom:0/)
+    assert.match(I.CSS, /box-shadow:14px 0 34px/)
+  })
+
+  it('цвет группы — линия слева у карточки, объединяющей группу и её сессии', () => {
+    assert.match(I.CSS, /\.pod-group\{[^}]*border-left:3px solid/)
+    assert.match(I.CSS, /\.pod-group\[data-colored="true"\]\{border-left-color:var\(--pod-color/)
+  })
+
+  it('поповер выше кадрового оверлея (z-index слоя — 20)', () => {
+    assert.match(I.CSS, /\.pod-pick\{position:fixed;z-index:2147483000/)
+  })
+
+  it('никаких хешированных классов ядра', () => {
+    assert.doesNotMatch(I.CSS, /_[A-Za-z0-9]{6}_/)
+  })
+
+  it('префикс pg- не переиспользуется: он принадлежит panels-grid', () => {
+    // Стили обоих плагинов уезжают в <head> без скоупа. Префикс pg занят
+    // panels-grid (2026-10-11): совпадение `.pg-btn` с padding:0 12px
+    // схлопывало 13-пиксельные глифы шапки в нулевую ширину — иконки
+    // edit/settings выглядели пустыми.
+    assert.doesNotMatch(I.CSS, /\.pg-[a-z]/)
+    assert.doesNotMatch(SOURCE, /className: '[^']*\bpg-[a-z]/)
+    assert.doesNotMatch(SOURCE, /'data-pg-|--pg-[a-z]/)
+    assert.match(I.CSS, /\.pod-btn\{/)
+  })
+
+  it('селектор порядка и pin оформлены токенами темы', () => {
+    assert.match(I.CSS, /\.pod-sort\{[^}]*font-size:10px/)
+    assert.match(I.CSS, /\.pod-session:hover \.pod-session-pin,/)
+    assert.match(I.CSS, /\.pod-session-pin\[data-pinned="true"\]\{color:var\(--dsw-alias-state-business-primary/)
+    assert.match(I.CSS, /\.pod-group\[data-fav="true"\]\{border-left-color:var\(--dsw-alias-state-warning-primary/)
+  })
+
+  it('прозрачная панель: только токен темы, без своих цветов', () => {
+    assert.match(I.CSS, /\.pod-host\[data-translucent="true"\]\{backdrop-filter:blur\(12px\)/)
+    assert.doesNotMatch(I.CSS, /\.pod-set[^{]*\{[^}]*background:#[0-9a-fA-F]{3,8}/)
+    assert.match(I.CSS, /\.pod-set-range\{[^}]*accent-color:var\(--dsw-alias-brand-primary/)
+  })
+})
+
+describe('localStorage', () => {
+  it('ключ версионирован', () => {
+    assert.equal(I.STORAGE_KEY, 'dsh-podgroups.v1')
+  })
+
+  it('битый JSON не роняет чтение', () => {
+    const original = globalThis.localStorage
+    globalThis.localStorage = { getItem: () => '{not json' }
+    try {
+      assert.deepEqual(I.loadState(), I.emptyState())
+    } finally {
+      globalThis.localStorage = original
+    }
+  })
+
+  it('сохранение ошибок записи не бросает', () => {
+    const original = globalThis.localStorage
+    globalThis.localStorage = { setItem: () => { throw new Error('quota') } }
+    try {
+      assert.doesNotThrow(() => I.saveState(I.emptyState()))
+    } finally {
+      globalThis.localStorage = original
+    }
+  })
+})

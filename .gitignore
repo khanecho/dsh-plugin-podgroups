@@ -1,0 +1,4 @@
+# Зависимости разработки ставятся из package-lock.json и в историю не едут.
+node_modules
+*.log
+.DS_Store

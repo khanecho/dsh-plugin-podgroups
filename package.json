@@ -1,0 +1,65 @@
+{
+  "name": "@khanecho/dsh-plugin-podgroups",
+  "version": "0.2.0",
+  "description": "Workspace podgroups: a second sidebar that opens over the chat from the right half of a workspace row, holds named/colored groups of its sessions, and moves those sessions out of the normal workspace list.",
+  "license": "MIT",
+  "author": {
+    "name": "khanecho",
+    "url": "https://github.com/khanecho"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "workspace",
+    "sessions",
+    "groups",
+    "sidebar",
+    "web-ui"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node --check lib/index.js && node --check lib/client.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khanecho/dsh-plugin-podgroups.git"
+  },
+  "homepage": "https://github.com/khanecho/dsh-plugin-podgroups#readme",
+  "bugs": {
+    "url": "https://github.com/khanecho/dsh-plugin-podgroups/issues"
+  },
+  "devDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
