@@ -766,14 +766,62 @@ describe('непрозрачность второго сайдбара', () => {
     assert.equal(moved.workspaces.w1.assignments.s1, undefined)
   })
 
-  it('фон панели: сплошной при 100%, color-mix при меньшем значении', () => {
-    assert.equal(I.panelBackground(1), undefined)
-    const half = I.panelBackground(0.5)
-    assert.match(half, /color-mix\(in srgb,/)
-    assert.match(half, /50%/)
-    assert.match(half, /transparent/)
-    assert.match(I.panelBackground(0.2), /30%/)
+  it('фон панели: 100% — сплошной слой темы поверх опаковой подложки', () => {
+    // Токены темы полупрозрачные (sidebar-fill rgba(…,.28), bg-base rgba(…,.62)),
+    // поэтому «просто токен» давал просвечивающий чат. Подложка — bg-layer-1.
+    const solid = I.panelBackground(1)
+    assert.match(solid, /^linear-gradient\(var\(--dsw-specific-sidebar-fill,transparent\),var\(--dsw-specific-sidebar-fill,transparent\)\),/)
+    assert.match(solid, /var\(--dsw-alias-bg-layer-1,#181e1f\)$/)
+    // Прозрачности нет ни в одном слое: только тема-цвет и опаковая подложка.
+    assert.doesNotMatch(solid, /color-mix/)
+    assert.doesNotMatch(solid, /%, transparent/)
+    // 1 — верхняя граница: даже 0.999 и мусор выше не делают её прозрачной.
+    assert.equal(I.panelBackground(7), solid)
     assert.equal(I.opacityPercent(0.5), 50)
+  })
+
+  it('меньше 100%: процент применяется к обоим слоям, иначе слайдер почти бинарный', () => {
+    const half = I.panelBackground(0.5)
+    assert.match(half, /color-mix\(in srgb, var\(--dsw-specific-sidebar-fill,transparent\) 50%, transparent\)/)
+    assert.match(half, /color-mix\(in srgb, var\(--dsw-alias-bg-layer-1,#181e1f\) 50%, transparent\)/)
+    // Нижняя граница — те же 30%, что и у настройки.
+    assert.match(I.panelBackground(0.2), / 30%, transparent/)
+    assert.match(I.panelBackground(0.2), /var\(--dsw-alias-bg-layer-1,#181e1f\) 30%, transparent/)
+  })
+
+  it('панель: data-translucent только при прозрачности меньше 100%', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const one = { items: [{ workspaceId: 'w1', title: 'Плагины', sessionIds: [] }] }
+    const workspaces = { list: { getSnapshot: () => one, subscribe: () => () => {} } }
+    const sessions = { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } }
+    const { ctx, registrations } = fakeCtx({ workspaces, sessions })
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+
+    function render(opacity) {
+      I.groupsStore.set(I.normalizeState({ settings: { sidebarOpacity: opacity } }))
+      I.overlayStore.set({ workspaceId: 'w1' })
+      try {
+        return renderToStaticMarkup(React.createElement(overlay.component, {}))
+      } finally {
+        I.overlayStore.set({ workspaceId: null })
+      }
+    }
+
+    try {
+      const solid = render(1)
+      assert.match(solid, /data-opacity="100"/)
+      assert.match(solid, /data-translucent="false"/)
+      assert.match(solid, /background:linear-gradient\(var\(--dsw-specific-sidebar-fill,transparent\)/)
+      assert.match(solid, /var\(--dsw-alias-bg-layer-1,#181e1f\)/)
+
+      const half = render(0.5)
+      assert.match(half, /data-opacity="50"/)
+      assert.match(half, /data-translucent="true"/)
+      assert.match(half, /background:linear-gradient\(color-mix\(in srgb/)
+    } finally {
+      I.groupsStore.set(I.emptyState())
+    }
   })
 })
 
@@ -1299,6 +1347,11 @@ describe('CSS-контракт', () => {
   it('панель прижата к первому сайдбару и рисуется поверх', () => {
     assert.match(I.CSS, /\.pod-host\{position:absolute;top:0;bottom:0/)
     assert.match(I.CSS, /box-shadow:14px 0 34px/)
+    // CSS-фон по умолчанию тоже плотный: полупрозрачный токен сайдбара лежит
+    // на опаковой подложке — иначе без инлайн-стиля панель просвечивала бы.
+    const host = I.CSS.match(/\.pod-host\{[^}]*\}/)[0]
+    assert.match(host, /background:linear-gradient\(var\(--dsw-specific-sidebar-fill,transparent\),/)
+    assert.match(host, /var\(--dsw-alias-bg-layer-1,#181e1f\)/)
   })
 
   it('цвет группы — линия слева у карточки, объединяющей группу и её сессии', () => {
