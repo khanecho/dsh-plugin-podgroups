@@ -5,7 +5,9 @@
 #   - opened from the RIGHT half of a workspace row (the left half keeps the
 #     shipped expand/collapse),
 #   - listing that workspace's named groups (optional color rule joining the
-#     group with its sessions), reorderable by their left grip,
+#     group with its sessions; the color stays editable afterwards — a swatch
+#     button in the card head and a droplet button in the card actions open the
+#     same labelled palette), reorderable by their left grip,
 #   - every session row gains a hover button that sends the session to a group
 #     (fuzzy-filtered list), and a session that belongs to a group disappears
 #     from the normal workspace list,

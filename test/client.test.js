@@ -794,6 +794,15 @@ describe('перетаскивание сессии в группу', () => {
 })
 
 describe('CSS-контракт', () => {
+  /** Кусок исходника между двумя маркерами. */
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
   it('левая половина никак не тронута: делитель — только подсказка', () => {
     assert.match(I.CSS, /\[data-row-key\^="workspace:"\]\{position:relative\}/)
     assert.match(I.CSS, /\[data-row-key\^="workspace:"\]::after\{[^}]*pointer-events:none/)
@@ -808,6 +817,35 @@ describe('CSS-контракт', () => {
   it('цвет группы — линия слева у карточки, объединяющей группу и её сессии', () => {
     assert.match(I.CSS, /\.pod-group\{[^}]*border-left:3px solid/)
     assert.match(I.CSS, /\.pod-group\[data-colored="true"\]\{border-left-color:var\(--pod-color/)
+  })
+
+  it('цвет меняется и после создания: заметная точка в шапке и капля в действиях', () => {
+    const group = slice('function renderGroup', 'var groups = entry.groups')
+
+    // Точка перестала быть 9-пиксельной мишенью: 16px кнопка с кружком внутри,
+    // у группы без цвета кружок пунктирный (видно, что цвет можно задать).
+    assert.match(I.CSS, /\.pod-dot\{[^}]*width:16px[^}]*cursor:pointer/)
+    assert.match(I.CSS, /\.pod-dot-face\{[^}]*background:var\(--pod-color,transparent\)/)
+    assert.match(I.CSS, /\.pod-dot\[data-empty="true"\] \.pod-dot-face\{[^}]*border-style:dashed/)
+    assert.match(group, /className: 'pod-dot-face'/)
+    assert.match(group, /'data-empty': colored \? 'false' : 'true'/)
+
+    // Палитра открывается из двух мест: точка в шапке и кнопка-капля в
+    // действиях карточки — рядом с переименованием, а не «где-то в точке».
+    assert.match(SOURCE, /function togglePalette\(groupId\)\s*\{\s*setPaletteId\(paletteId === groupId \? null : groupId\)/)
+    assert.equal(group.match(/togglePalette\(group\.id\)/g).length, 2)
+    assert.equal(group.match(/className: 'pod-mini'/g).length, 2, 'цвет и карандаш — обычные кнопки действий')
+    assert.match(group, /className: 'pod-mini danger'/)
+    assert.ok(group.indexOf("h(DropletGlyph") < group.indexOf("h(PencilGlyph"), 'капля — перед карандашом')
+    assert.match(SOURCE, /function DropletGlyph\(props\)[\s\S]*?fill: color === null \? 'none' : color/)
+
+    // Палитра подписана — «Цвет группы», а не безымянный ряд кружков.
+    assert.match(group, /className: 'pod-palette-lab'/)
+    assert.match(I.CSS, /\.pod-palette-lab\{/)
+
+    // В поповере «в группу» тот же цвет — уже маркер, а не кнопка.
+    assert.match(SOURCE, /className: 'pod-mark'/)
+    assert.match(I.CSS, /\.pod-mark\{[^}]*width:9px/)
   })
 
   it('поповер выше кадрового оверлея (z-index слоя — 20)', () => {
