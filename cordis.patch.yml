@@ -1,5 +1,5 @@
-# @khanecho/dsh-plugin-podgroups: host half is intentionally empty; the whole
-# feature lives in the browser (lib/client.js).
+# @khanecho/dsh-plugin-podgroups: the browser half (lib/client.js) draws the
+# feature; the host half (lib/index.js + lib/store.js) owns the state document.
 #
 # The plugin adds a SECOND sidebar over the chat
 #   - opened from the RIGHT half of a workspace row (the left half keeps the
@@ -26,6 +26,14 @@
 #   - a gear next to the close cross opens the plugin's settings (sidebar
 #     opacity) right inside the panel: the same SettingsPage the plugin card in
 #     Plugins renders, so the two entry points cannot drift apart.
+#   - state (groups, membership, favorites, pins, sort orders, notes, settings)
+#     lives in ONE host document — $DSH_HOME/plugin-data/podgroups/state.json —
+#     read by GET /podgroups/state and written by POST /podgroups/save (CAS on
+#     `rev`; a stale rev gets 409 with the current document so the client can
+#     merge). localStorage is only a render cache and the migration source for
+#     state that used to be browser-only: keeping it there lost every group as
+#     soon as the GUI was opened on another origin.
 - insert:
     - id: podgroups
       name: '@khanecho/dsh-plugin-podgroups'
+

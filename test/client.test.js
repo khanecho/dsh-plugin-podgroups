@@ -1,7 +1,8 @@
 /**
  * Браузерная половина podgroups: формат бандла, регистрация записей слотов,
- * словари, нормализация localStorage и ЧИСТАЯ логика групп/членства, ради
- * которой плагин и написан.
+ * словари, нормализация кэша, синхронизация с документом на хосте (план
+ * старта, миграция, объединение при конфликте, дебаунс) и ЧИСТАЯ логика
+ * групп/членства, ради которой плагин и написан.
  *
  * Бандл грузится как в шелле — через `window.__ModuleLoader__.load` с
  * подменённым `require` (настоящий react/react-dom, заглушка реестра слотов).
@@ -734,7 +735,12 @@ describe('непрозрачность второго сайдбара', () => {
     reset()
     const writes = []
     const original = globalThis.localStorage
-    globalThis.localStorage = { getItem: () => null, setItem: (key, value) => writes.push([key, value]) }
+    // Кэш пишется двумя ключами (состояние + отметка времени снимка),
+    // поэтому считаем только записи состояния.
+    globalThis.localStorage = {
+      getItem: () => null,
+      setItem: (key, value) => { if (key === I.STORAGE_KEY) writes.push([key, value]) },
+    }
     try {
       I.setSidebarOpacity(0.05)
       assert.equal(I.settingsOf(I.groupsStore.get()).sidebarOpacity, 0.3)
@@ -1530,6 +1536,324 @@ describe('CSS-контракт', () => {
     assert.match(I.CSS, /\.pod-host\[data-translucent="true"\]\{backdrop-filter:blur\(12px\)/)
     assert.doesNotMatch(I.CSS, /\.pod-set[^{]*\{[^}]*background:#[0-9a-fA-F]{3,8}/)
     assert.match(I.CSS, /\.pod-set-range\{[^}]*accent-color:var\(--dsw-alias-brand-primary/)
+  })
+})
+
+/**
+ * Хранение на хосте: документ `state.json` — источник правды, localStorage —
+ * кэш. Здесь проверяется то, что решается в браузере: план первого разговора
+ * с хостом (`syncPlan`), объединение снимков (`mergeStates`), миграция
+ * браузерного состояния, дебаунс отправки и поведение без маршрутов.
+ * Сам файл и маршруты проверяются host-тестами (`test/store.test.js`,
+ * `test/index.test.js`).
+ */
+describe('хранение на хосте', () => {
+  /** Микро-ожидание: ответы маршрутов асинхронны, как сеть. */
+  const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  /** Группа в форме хранилища. */
+  const GROUP = (id, name) => ({ id, name, color: null, children: [] })
+
+  /** Ответ маршрута host-половины. */
+  function routeResponse(payload, status = 200) {
+    return { ok: status >= 200 && status < 300, status, json: async () => payload }
+  }
+
+  /** Подменить localStorage картой; вернуть карту и восстановление. */
+  function stubStorage(initial = {}) {
+    const map = new Map(Object.entries(initial))
+    const original = globalThis.localStorage
+    globalThis.localStorage = {
+      getItem: (key) => (map.has(key) ? map.get(key) : null),
+      setItem: (key, value) => { map.set(key, String(value)) },
+      removeItem: (key) => { map.delete(key) },
+    }
+    return { map, restore: () => { globalThis.localStorage = original } }
+  }
+
+  /** Подменить fetch обработчиком; журнал запросов — в `calls`. */
+  function stubFetch(handler) {
+    const calls = []
+    const original = globalThis.fetch
+    globalThis.fetch = (path, init) => {
+      const method = init && init.method ? init.method : 'GET'
+      const body = init && init.body !== undefined ? JSON.parse(init.body) : undefined
+      calls.push({ path, method, body })
+      return Promise.resolve(handler(path, method, body))
+    }
+    return { calls, restore: () => { globalThis.fetch = original } }
+  }
+
+  /** Включить браузерную ветку: без `window.location` канал выключен. */
+  function browserWindow() {
+    WINDOW.location = { origin: 'http://127.0.0.1:3080' }
+    return () => { delete WINDOW.location }
+  }
+
+  it('syncPlan: таблица решений первого разговора с хостом', () => {
+    assert.equal(I.syncPlan({ exists: false, localHasData: false }), 'idle')
+    assert.equal(I.syncPlan({ exists: false, localHasData: true }), 'push')
+    assert.equal(I.syncPlan({ exists: true, localEdited: true, localHasData: true, localSavedAt: 10, hostSavedAt: 20 }), 'merge')
+    assert.equal(I.syncPlan({ exists: true, localHasData: false, localSavedAt: 0, hostSavedAt: 20 }), 'adopt')
+    // Кэш без отметки — состояние «до хоста»: его нельзя выбрасывать.
+    assert.equal(I.syncPlan({ exists: true, localHasData: true, localSavedAt: 0, hostSavedAt: 20 }), 'merge')
+    assert.equal(I.syncPlan({ exists: true, localHasData: true, localSavedAt: 10, hostSavedAt: 20 }), 'adopt')
+    assert.equal(I.syncPlan({ exists: true, localHasData: true, localSavedAt: 30, hostSavedAt: 20 }), 'merge')
+    assert.equal(I.syncPlan({ exists: true, localHasData: true, localSavedAt: 20, hostSavedAt: 20 }), 'adopt')
+    assert.equal(I.syncPlan(undefined), 'idle')
+  })
+
+  it('hasData: пустой снимок не создаёт файл на хосте', () => {
+    assert.equal(I.hasData(I.emptyState()), false)
+    assert.equal(I.hasData({ workspaces: { w1: { groups: [], assignments: {}, favorites: [], pinned: {}, notes: {} } }, seen: {} }), false)
+    assert.equal(I.hasData({ workspaces: {}, seen: { s1: 1 } }), true)
+    assert.equal(I.hasData({ workspaces: { w1: { groups: [GROUP('g1', 'G')], assignments: {}, favorites: [], pinned: {}, notes: {} } }, seen: {} }), true)
+  })
+
+  it('mergeStates ничего не теряет: объединение по id и по ключу', () => {
+    const local = I.normalizeState({
+      workspaces: {
+        w1: {
+          groups: [{ id: 'g1', name: 'Mine', color: '#e06666', children: [{ id: 'c1', name: 'Child' }] }],
+          assignments: { s1: 'g1' },
+          favorites: ['s9'],
+          notes: { s1: 'заметка своя' },
+          pinned: { g1: ['s1'] },
+        },
+      },
+      settings: { sidebarOpacity: 0.5 },
+      seen: { s1: 100 },
+      sorts: { 'w1\u0000g1': 'name' },
+    })
+    const remote = I.normalizeState({
+      workspaces: {
+        w1: {
+          groups: [
+            { id: 'g1', name: 'Theirs', color: null, children: [{ id: 'c2', name: 'Other' }] },
+            { id: 'g2', name: 'Remote' },
+          ],
+          assignments: { s2: 'g2' },
+          favorites: ['s1'],
+          notes: { s2: 'заметка чужая' },
+        },
+      },
+      settings: { sidebarOpacity: 1 },
+      seen: { s2: 200 },
+      sorts: { 'w1\u0000g1': 'updated' },
+    })
+    const merged = I.mergeStates(local, remote)
+    const entry = merged.workspaces.w1
+    // Поля узла — локальные, дети и чужие узлы — добавлены.
+    assert.deepEqual(entry.groups.map((group) => group.id), ['g1', 'g2'])
+    assert.equal(entry.groups[0].name, 'Mine')
+    assert.equal(entry.groups[0].color, '#e06666')
+    assert.deepEqual(entry.groups[0].children.map((child) => child.id), ['c1', 'c2'])
+    assert.equal(entry.assignments.s1, 'g1')
+    assert.equal(entry.assignments.s2, 'g2')
+    // Избранное объединено, но назначение сильнее — s1 в группе.
+    assert.deepEqual(entry.favorites, ['s9'])
+    assert.equal(entry.notes.s1, 'заметка своя')
+    assert.equal(entry.notes.s2, 'заметка чужая')
+    assert.equal(merged.settings.sidebarOpacity, 0.5)
+    assert.equal(merged.seen.s1, 100)
+    assert.equal(merged.seen.s2, 200)
+    assert.equal(merged.sorts['w1\u0000g1'], 'name')
+  })
+
+  it('новый origin принимает документ хоста и не отправляет ничего', async () => {
+    const host = I.normalizeState({
+      workspaces: { w1: { groups: [GROUP('g1', 'Release')], assignments: { s1: 'g1' } } },
+    })
+    const storage = stubStorage()
+    const fetchStub = stubFetch((path) =>
+      path === I.HOST_STATE_PATH
+        ? routeResponse({ ok: true, exists: true, rev: 4, savedAt: 2000, state: host })
+        : routeResponse({ ok: true, rev: 5, savedAt: 2500 }))
+    const restoreWindow = browserWindow()
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(5)
+      assert.equal(fetchStub.calls.length, 1)
+      assert.equal(fetchStub.calls[0].method, 'GET')
+      assert.equal(fresh.__internals.groupsStore.get().workspaces.w1.groups[0].name, 'Release')
+      assert.equal(fresh.__internals.syncStore.get().mode, 'host')
+      // Кэш получил отметку ХОСТА: следующий старт не решит, что браузер новее.
+      assert.equal(Number(storage.map.get(I.STORAGE_STAMP_KEY)), 2000)
+      assert.ok(JSON.parse(storage.map.get(I.STORAGE_KEY)).workspaces.w1)
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+      restoreWindow()
+    }
+  })
+
+  it('миграция: браузерное состояние уезжает на пустой хост', async () => {
+    const local = I.normalizeState({
+      workspaces: { w1: { groups: [GROUP('g1', 'Release')], assignments: { s1: 'g1' } } },
+    })
+    const storage = stubStorage({ [I.STORAGE_KEY]: JSON.stringify(local), [I.STORAGE_STAMP_KEY]: '5000' })
+    const posts = []
+    const fetchStub = stubFetch((path, method, body) => {
+      if (path === I.HOST_STATE_PATH) return routeResponse({ ok: true, exists: false, rev: 0, savedAt: 0, state: null })
+      posts.push(body)
+      return routeResponse({ ok: true, rev: 1, savedAt: 6000 })
+    })
+    const restoreWindow = browserWindow()
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(10)
+      assert.equal(fetchStub.calls.filter((call) => call.method === 'POST').length, 1)
+      assert.equal(posts[0].rev, 0)
+      assert.equal(posts[0].state.workspaces.w1.groups[0].id, 'g1')
+      assert.equal(fresh.__internals.sync.rev, 1)
+      assert.equal(Number(storage.map.get(I.STORAGE_STAMP_KEY)), 6000)
+      assert.equal(fresh.__internals.syncStore.get().mode, 'host')
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+      restoreWindow()
+    }
+  })
+
+  it('браузер новее хоста: снимки объединяются и уезжают одной записью', async () => {
+    const local = I.normalizeState({ workspaces: { w1: { groups: [GROUP('gA', 'From browser')] } } })
+    const host = I.normalizeState({ workspaces: { w1: { groups: [GROUP('gB', 'From host')] } } })
+    const storage = stubStorage({ [I.STORAGE_KEY]: JSON.stringify(local), [I.STORAGE_STAMP_KEY]: '9000' })
+    const posts = []
+    const fetchStub = stubFetch((path, method, body) => {
+      if (path === I.HOST_STATE_PATH) return routeResponse({ ok: true, exists: true, rev: 2, savedAt: 8000, state: host })
+      posts.push(body)
+      return routeResponse({ ok: true, rev: 3, savedAt: 9500 })
+    })
+    const restoreWindow = browserWindow()
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(10)
+      assert.equal(posts.length, 1)
+      assert.equal(posts[0].rev, 2)
+      const ids = posts[0].state.workspaces.w1.groups.map((group) => group.id)
+      assert.deepEqual(ids, ['gA', 'gB'])
+      assert.deepEqual(fresh.__internals.groupsStore.get().workspaces.w1.groups.map((group) => group.id), ['gA', 'gB'])
+      assert.equal(Number(storage.map.get(I.STORAGE_STAMP_KEY)), 9500)
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+      restoreWindow()
+    }
+  })
+
+  it('409 сводится объединением и повторяется с ревизией хоста', async () => {
+    const local = I.normalizeState({ workspaces: { w1: { groups: [GROUP('gA', 'From browser')] } } })
+    const host = I.normalizeState({ workspaces: { w1: { groups: [GROUP('gB', 'From host')] } } })
+    const conflicting = I.normalizeState({ workspaces: { w1: { groups: [GROUP('gB', 'From host'), GROUP('gC', 'From third tab')] } } })
+    const storage = stubStorage({ [I.STORAGE_KEY]: JSON.stringify(local), [I.STORAGE_STAMP_KEY]: '0' })
+    const posts = []
+    const fetchStub = stubFetch((path, method, body) => {
+      if (path === I.HOST_STATE_PATH) return routeResponse({ ok: true, exists: true, rev: 5, savedAt: 12000, state: host })
+      posts.push(body)
+      if (posts.length === 1) {
+        return routeResponse({ ok: false, error: { code: 'conflict', message: 'конфликт ревизий' }, rev: 6, savedAt: 13000, state: conflicting }, 409)
+      }
+      return routeResponse({ ok: true, rev: 7, savedAt: 14000 })
+    })
+    const restoreWindow = browserWindow()
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(30)
+      assert.deepEqual(posts.map((body) => body.rev), [5, 6])
+      assert.deepEqual(fresh.__internals.groupsStore.get().workspaces.w1.groups.map((group) => group.id).sort(), ['gA', 'gB', 'gC'])
+      assert.equal(fresh.__internals.sync.rev, 7)
+      assert.equal(Number(storage.map.get(I.STORAGE_STAMP_KEY)), 14000)
+      assert.equal(fresh.__internals.syncStore.get().mode, 'host')
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+      restoreWindow()
+    }
+  })
+
+  it('без маршрутов живёт на одном localStorage', async () => {
+    const local = I.normalizeState({ workspaces: { w1: { groups: [GROUP('g1', 'Release')] } } })
+    const storage = stubStorage({ [I.STORAGE_KEY]: JSON.stringify(local), [I.STORAGE_STAMP_KEY]: '5000' })
+    const fetchStub = stubFetch(() => routeResponse({ ok: false, error: { code: 'not-found', message: 'HTTP 404' } }, 404))
+    const restoreWindow = browserWindow()
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(10)
+      assert.equal(fetchStub.calls.filter((call) => call.method === 'POST').length, 0)
+      assert.equal(fresh.__internals.sync.supported, false)
+      assert.equal(fresh.__internals.syncStore.get().mode, 'local')
+      assert.equal(fresh.__internals.groupsStore.get().workspaces.w1.groups[0].id, 'g1')
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+      restoreWindow()
+    }
+  })
+
+  it('серия правок уезжает одним запросом (дебаунс)', async () => {
+    const storage = stubStorage()
+    const posts = []
+    const fetchStub = stubFetch((path, method, body) => {
+      if (path === I.HOST_STATE_PATH) return routeResponse({ ok: true, exists: false, rev: 0, savedAt: 0, state: null })
+      posts.push(body)
+      return routeResponse({ ok: true, rev: posts.length, savedAt: 1000 + posts.length })
+    })
+    const restoreWindow = browserWindow()
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(5)
+      fresh.__internals.setSidebarOpacity(0.5)
+      fresh.__internals.setSidebarOpacity(0.6)
+      fresh.__internals.setSidebarOpacity(0.7)
+      await tick(I.PUSH_DELAY_MS + 120)
+      assert.equal(posts.length, 1)
+      assert.equal(posts[0].state.settings.sidebarOpacity, 0.7)
+      assert.equal(fresh.__internals.sync.rev, 1)
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+      restoreWindow()
+    }
+  })
+
+  it('без window.location канал не включается и fetch не трогается', async () => {
+    const storage = stubStorage()
+    const fetchStub = stubFetch(() => routeResponse({ ok: true, exists: false, rev: 0, savedAt: 0, state: null }))
+    try {
+      const { exports: fresh } = loadBundle()
+      fresh.apply(fakeCtx().ctx)
+      await tick(5)
+      assert.equal(fetchStub.calls.length, 0)
+      assert.equal(fresh.__internals.sync.enabled, false)
+    } finally {
+      fetchStub.restore()
+      storage.restore()
+    }
+  })
+
+  it('настройки показывают, где лежит документ', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const { ctx, registrations } = fakeCtx()
+    bundle.apply(ctx)
+    const card = registrations.find((entry) => entry.definition.name === 'plugins.row.config')
+    I.syncStore.set({ mode: 'host' })
+    try {
+      const page = renderToStaticMarkup(React.createElement(card.component, { view: 'page' }))
+      assert.match(page, /data-pod-storage="host"/)
+      assert.match(page, /Host document/)
+    } finally {
+      I.syncStore.set({ mode: 'local' })
+    }
+    const local = renderToStaticMarkup(React.createElement(card.component, { view: 'page' }))
+    assert.match(local, /data-pod-storage="local"/)
+    assert.match(local, /This browser only/)
   })
 })
 
