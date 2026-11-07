@@ -396,6 +396,99 @@ describe('избранное и закрепления', () => {
   })
 })
 
+describe('заметки к сессиям', () => {
+  const fixture = () => I.assignToGroup(I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'G' }), 'w', 's1', 'g')
+
+  it('заметка пишется, правится и снимается пустым текстом', () => {
+    const withNote = I.setNoteIn(fixture(), 'w', 's1', '  проверить лог  ')
+    assert.deepEqual(withNote.workspaces.w.notes, { s1: 'проверить лог' })
+    const edited = I.setNoteIn(withNote, 'w', 's1', 'другой текст')
+    assert.deepEqual(edited.workspaces.w.notes, { s1: 'другой текст' })
+    assert.deepEqual(I.setNoteIn(edited, 'w', 's1', '   ').workspaces.w.notes, {})
+  })
+
+  it('тот же текст и пустая правка без изменения — тот же state', () => {
+    const state = fixture()
+    const withNote = I.setNoteIn(state, 'w', 's1', 'x')
+    assert.equal(I.setNoteIn(withNote, 'w', 's1', ' x '), withNote)
+    assert.equal(I.setNoteIn(state, 'w', 's1', '  '), state)
+    assert.equal(I.setNoteIn(state, 'w', 'nope', 'x'), state, 'сессия вне группы')
+    assert.equal(I.setNoteIn(state, 'nope', 's1', 'x'), state)
+  })
+
+  it('внутренние переводы строк сохраняются, края — обрезаются', () => {
+    assert.equal(I.normalizeNoteText('  a\r\nb  '), 'a\nb')
+    assert.equal(I.normalizeNoteText(null), '')
+    assert.equal(I.normalizeNoteText(42), '')
+  })
+
+  it('нормализация: заметки только у назначенных сессий и только непустые', () => {
+    const state = I.normalizeState({
+      workspaces: {
+        w: {
+          groups: [{ id: 'g', name: 'G' }],
+          assignments: { s1: 'g', s2: 'g' },
+          notes: { s1: '  про релиз  ', s2: '   ', gone: 'x', s3: 'не назначена', 7: 'мусор' },
+        },
+      },
+    })
+    assert.deepEqual(state.workspaces.w.notes, { s1: 'про релиз' })
+    const empty = I.normalizeState({ workspaces: { w: { groups: [] } } })
+    assert.deepEqual(empty.workspaces.w.notes, {})
+  })
+
+  it('заметка переживает операции с узлами и соседями', () => {
+    const withNote = I.setNoteIn(fixture(), 'w', 's1', 'текст')
+    assert.equal(I.renameNodeIn(withNote, 'w', 'g', 'Release').workspaces.w.notes.s1, 'текст')
+    assert.equal(I.setNodeColorIn(withNote, 'w', 'g', '#57b26a').workspaces.w.notes.s1, 'текст')
+    assert.equal(I.addSubgroupIn(withNote, 'w', 'g', { id: 'sub', name: 'Sub' }).workspaces.w.notes.s1, 'текст')
+    assert.equal(I.moveGroupIn(withNote, 'w', 'g', 1).workspaces.w.notes.s1, 'текст')
+    const other = I.setNoteIn(I.assignToGroup(I.addGroup(withNote, 'w', { id: 'g2', name: 'G2' }), 'w', 's2', 'g'), 'w', 's2', 'вторая')
+    assert.deepEqual(other.workspaces.w.notes, { s1: 'текст', s2: 'вторая' })
+    assert.equal(I.togglePinIn(other, 'w', 'g', 's2').workspaces.w.notes.s2, 'вторая')
+  })
+
+  it('перенос в другую группу заметку сохраняет, уход из группы — снимает', () => {
+    const withNote = I.setNoteIn(fixture(), 'w', 's1', 'текст')
+    const two = I.addGroup(withNote, 'w', { id: 'g2', name: 'G2' })
+    assert.equal(I.assignToGroup(two, 'w', 's1', 'g2').workspaces.w.notes.s1, 'текст')
+    assert.deepEqual(I.clearAssignment(two, 'w', 's1').workspaces.w.notes, {})
+    assert.deepEqual(I.setFavoriteIn(two, 'w', 's1', true).workspaces.w.notes, {})
+  })
+
+  it('удаление узла уносит заметки вернувшихся сессий и бережёт чужие', () => {
+    const two = I.addGroup(I.setNoteIn(fixture(), 'w', 's1', 'текст'), 'w', { id: 'g2', name: 'G2' })
+    const both = I.setNoteIn(I.assignToGroup(two, 'w', 's2', 'g2'), 'w', 's2', 'другая')
+    const removed = I.removeNodeIn(both, 'w', 'g')
+    assert.deepEqual(removed.workspaces.w.assignments, { s2: 'g2' })
+    assert.deepEqual(removed.workspaces.w.notes, { s2: 'другая' })
+  })
+
+  it('уехавшая в другой воркспейс сессия теряет заметку вместе с назначением', () => {
+    const withNote = I.setNoteIn(fixture(), 'w', 's1', 'текст')
+    assert.equal(withNote.workspaces.w.notes.s1, 'текст')
+    const pruned = I.pruneMoved(withNote, [{ workspaceId: 'w2', sessionIds: ['s1'] }])
+    assert.deepEqual(pruned.workspaces.w.assignments, {})
+    assert.deepEqual(pruned.workspaces.w.notes, {})
+  })
+
+  it('строки сессий несут заметку, избранное — пусто', () => {
+    const entry = I.setNoteIn(fixture(), 'w', 's1', 'текст').workspaces.w
+    const snapshot = { byId: { s1: { title: 'S', updatedAt: 1 } } }
+    assert.equal(I.buildSessionRows(entry, 'g', ['s1'], snapshot, {}, 'updated')[0].note, 'текст')
+    const favorites = Object.assign({}, entry, { favorites: ['s9'], assignments: {} })
+    const row = I.buildSessionRows(favorites, I.FAV_KEY, ['s9'], { byId: { s9: { title: 'F', updatedAt: 1 } } }, {}, 'updated')[0]
+    assert.equal(row.note, '')
+  })
+
+  it('noteOf читает текущий текст и не падает на чужом воркспейсе', () => {
+    const withNote = I.setNoteIn(fixture(), 'w', 's1', 'текст')
+    assert.equal(I.noteOf(withNote, 'w', 's1'), 'текст')
+    assert.equal(I.noteOf(withNote, 'w', 'nope'), '')
+    assert.equal(I.noteOf(withNote, 'other', 's1'), '')
+  })
+})
+
 describe('порядок группы', () => {
   const withGroup = () => I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'G' })
 
@@ -730,6 +823,69 @@ describe('избранное, pin и порядок в интерфейсе', ()
     assert.match(SOURCE, /flattenNodes\(entry, 1\)/)
     assert.match(SOURCE, /groupId === FAV_KEY\) setFavorite\(workspaceId, sessionId, true\)/)
     assert.match(SOURCE, /'data-depth': String\(node\.depth/)
+  })
+})
+
+describe('заметка в строке сессии', () => {
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
+  it('кнопка с листком стоит рядом с pin и знает про готовую заметку', () => {
+    const sessions = slice('function renderSessions', 'function labelsOf')
+    assert.match(sessions, /className: 'pod-session-note'/)
+    assert.ok(
+      sessions.indexOf("className: 'pod-session-note'") < sessions.indexOf("className: 'pod-session-pin'"),
+      'листок — перед pin, а не после крестика',
+    )
+    assert.match(sessions, /'data-has-note': note === '' \? 'false' : 'true'/)
+    assert.match(sessions, /startNote\(row\.id, note\)/)
+    assert.match(sessions, /h\(NoteGlyph, \{ size: 11 \}\)/)
+    assert.match(SOURCE, /function NoteGlyph\(props\)/)
+  })
+
+  it('в избранном кнопки и поля нет: заметка живёт только в группе', () => {
+    const sessions = slice('function renderSessions', 'function labelsOf')
+    assert.match(sessions, /var withNotes = !favorites/)
+    assert.match(sessions, /var note = withNotes && typeof row\.note === 'string' \? row\.note : ''/)
+    assert.match(sessions, /var editingNote = withNotes && noteEditingId === row\.id/)
+  })
+
+  it('Enter убирает поле и сохраняет, Esc — без записи, клик по тексту правит', () => {
+    const sessions = slice('function renderSessions', 'function labelsOf')
+    assert.match(sessions, /event\.key === 'Enter'[\s\S]{0,120}?commitNote\(\)/)
+    assert.match(sessions, /event\.key === 'Escape'[\s\S]{0,120}?cancelNote\(\)/)
+    assert.match(sessions, /onBlur: commitNote/)
+    assert.match(sessions, /className: 'pod-note-edit'/)
+    assert.match(sessions, /className: 'pod-note'/)
+    // Клик по видимому тексту открывает то же поле, что и кнопка.
+    assert.match(sessions, /onClick: function \(\) \{ startNote\(row\.id, note\) \}[\s\S]{0,40}?\}, note\)/)
+
+    const handlers = slice('function startNote', 'function togglePalette')
+    assert.match(handlers, /setNoteEditingId\(sessionId\)/)
+    assert.match(handlers, /setNote\(workspaceId, noteEditingId, noteDraft\)/)
+    assert.match(handlers, /noteCancelRef\.current = true[\s\S]{0,120}?setNoteEditingId\(null\)/)
+  })
+
+  it('текст заметки — обычный текст мельче названия, под строкой сессии', () => {
+    assert.match(I.CSS, /\.pod-session\{display:flex;flex-direction:column;/)
+    assert.match(I.CSS, /\.pod-session-line\{display:flex;align-items:center;/)
+    assert.match(I.CSS, /\.pod-session-open\{[^}]*font-size:12px/)
+    const note = I.CSS.match(/\.pod-note\{[^}]*\}/)[0]
+    assert.match(note, /font-size:11px/)
+    assert.match(note, /text-align:left/)
+    // Заметка начинается там же, где название: те же 4px, а не вторая колонка.
+    assert.match(note, /padding:0 4px 2px 4px/)
+    assert.match(I.CSS, /\.pod-note-edit\{[^}]*font-size:11px/)
+  })
+
+  it('кнопка заметки видна при наведении и когда заметка уже есть', () => {
+    assert.match(I.CSS, /\.pod-session:hover \.pod-session-note,\.pod-session-note\[data-has-note="true"\]\{display:inline-flex\}/)
+    assert.match(I.CSS, /\.pod-session-note\[data-has-note="true"\]\{color:/)
   })
 })
 

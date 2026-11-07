@@ -16,7 +16,10 @@
 #     (fuzzy-filtered list), and a session that belongs to a group disappears
 #     from the normal workspace list,
 #   - a session row can also be DRAGGED from the normal list onto a group card
-#     (the panel stays open during the drag and takes the drop).
+#     (the panel stays open during the drag and takes the drop),
+#   - a session in a group can carry a short NOTE: a note button next to pin
+#     opens an inline field, Enter collapses it into plain text below the row
+#     (smaller than the session title), and clicking that text edits it again.
 - insert:
     - id: podgroups
       name: '@khanecho/dsh-plugin-podgroups'
