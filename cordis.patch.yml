@@ -20,6 +20,9 @@
 #   - a session in a group can carry a short NOTE: a note button next to pin
 #     opens an inline field, Enter collapses it into plain text below the row
 #     (smaller than the session title), and clicking that text edits it again.
+#   - the panel header shows ONE workspace, but its title is a button: it opens
+#     a list of live workspaces (the open one is ticked, each row shows its
+#     group count) and a click switches the panel to that workspace's groups.
 - insert:
     - id: podgroups
       name: '@khanecho/dsh-plugin-podgroups'

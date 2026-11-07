@@ -889,6 +889,173 @@ describe('заметка в строке сессии', () => {
   })
 })
 
+describe('лист воркспейсов', () => {
+  /** Переводчик по русскому словарю — как в панели, но без локали ядра. */
+  const RU = (key, params) => {
+    const text = I.RU[key] === undefined ? key : I.RU[key]
+    if (params === undefined) return text
+    return text.replace(/\{(\w+)\}/g, (match, name) => (params[name] === undefined ? match : String(params[name])))
+  }
+
+  const snapshot = () => ({
+    items: [
+      { workspaceId: 'w1', title: 'Плагины', sessionIds: ['s1'] },
+      { workspaceId: 'w2', title: 'default-workspace', sessionIds: [] },
+      { workspaceId: '', title: 'служебная корзина', sessionIds: [] },
+    ],
+  })
+
+  /** Состояние как в живом браузере: у `w1` две группы, у `w2` — ни одной. */
+  function seeded() {
+    let state = I.emptyState()
+    state = I.addGroup(state, 'w1', { id: 'pg-a', name: 'Релиз', color: null })
+    return I.addGroup(state, 'w1', { id: 'pg-b', name: 'Бэкенд', color: '#57b26a' })
+  }
+
+  it('строки листа: порядок сайдбара, имена, число групп, отметка текущего', () => {
+    assert.deepEqual(I.workspaceChoices(snapshot(), seeded(), 'w1', RU), [
+      { id: 'w1', title: 'Плагины', groups: 2, current: true },
+      { id: 'w2', title: 'Воркспейс по умолчанию', groups: 0, current: false },
+    ])
+    // Открытого воркспейса может уже не быть в списке — тогда ни одна строка
+    // не «текущая», а не падение.
+    const none = I.workspaceChoices(snapshot(), seeded(), 'удалён', RU)
+    assert.deepEqual(none.map((row) => row.current), [false, false])
+  })
+
+  it('битый снимок и пустое состояние не роняют лист', () => {
+    assert.deepEqual(I.workspaceChoices(null, I.emptyState(), 'w1', RU), [])
+    assert.deepEqual(I.workspaceChoices({ items: null }, I.emptyState(), 'w1', RU), [])
+    assert.deepEqual(I.workspaceChoices({}, I.emptyState(), 'w1', RU), [])
+    // Состояния может не быть вовсе (первый запуск): групп ноль, но лист есть.
+    assert.deepEqual(I.workspaceChoices(snapshot(), undefined, 'w1', RU).map((row) => row.groups), [0, 0])
+    assert.deepEqual(I.workspaceChoices(snapshot(), { workspaces: null }, 'w1', RU).map((row) => row.id), ['w1', 'w2'])
+    // Воркспейс без записи в состоянии — ноль групп, а не undefined.
+    assert.equal(I.workspaceChoices(snapshot(), I.emptyState(), 'w2', RU)[1].current, true)
+  })
+
+  it('лист — listbox: галочка только у открытого, счётчик групп у каждого', () => {
+    const html = ReactDomServer.renderToStaticMarkup(React.createElement(I.WorkspaceSwitchList, {
+      items: [
+        { id: 'w1', title: 'Плагины', groups: 2, current: true },
+        { id: 'w2', title: 'Воркспейс по умолчанию', groups: 0, current: false },
+      ],
+      translate: RU,
+      onPick: () => {},
+    }))
+    assert.match(html, /role="listbox"/)
+    assert.match(html, /aria-label="Воркспейсы"/)
+    const options = html.match(/<button[^>]*role="option"[^>]*>/g)
+    assert.equal(options.length, 2)
+    assert.match(options[0], /data-current="true"/)
+    assert.match(options[0], /aria-selected="true"/)
+    assert.match(options[0], /aria-current="true"/)
+    assert.match(options[1], /data-current="false"/)
+    assert.doesNotMatch(options[1], /aria-current/)
+    // Счётчик групп и подсказка «сколько где заведено».
+    assert.match(html, /<span class="pod-ws-count">2<\/span>/)
+    assert.match(html, /<span class="pod-ws-count">0<\/span>/)
+    assert.match(html, /title="Плагины · Групп: 2"/)
+    // Галочка — только у открытого, у остальных слот пустой (без сдвига).
+    assert.equal((html.match(/<svg/g) || []).length, 1)
+    assert.equal((html.match(/pod-ws-check/g) || []).length, 2)
+  })
+
+  it('пустой список и отсутствие items — валидный, но пустой лист', () => {
+    for (const items of [[], undefined]) {
+      const html = ReactDomServer.renderToStaticMarkup(React.createElement(I.WorkspaceSwitchList, {
+        items, translate: RU, onPick: () => {},
+      }))
+      assert.match(html, /role="listbox"/)
+      assert.doesNotMatch(html, /role="option"/)
+    }
+  })
+
+  it('название воркспейса в панели — кнопка с шевроном, лист закрыт по умолчанию', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const workspaces = { list: { getSnapshot: () => snapshot(), subscribe: () => () => {} } }
+    const sessions = { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } }
+    const { ctx, registrations } = fakeCtx({ workspaces, sessions })
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+    assert.ok(overlay, 'панель не зарегистрирована в shell.overlay')
+
+    I.overlayStore.set({ workspaceId: 'w1' })
+    try {
+      const html = renderToStaticMarkup(React.createElement(overlay.component, {}))
+      assert.match(html, /class="pod-ws-switch"/)
+      assert.match(html, /aria-haspopup="listbox"/)
+      assert.match(html, /aria-expanded="false"/)
+      // Без локали ядра переводчик падает в английский — подпись оттуда.
+      assert.match(html, /title="Switch workspace"/)
+      assert.match(html, /class="pod-ws-name">Плагины</)
+      // Шеврон: пока лист закрыт, он есть, а самого листа — нет.
+      assert.match(html, /class="pod-ws-caret"/)
+      assert.doesNotMatch(html, /pod-ws-menu/)
+
+      I.overlayStore.set({ workspaceId: 'w2' })
+      const second = renderToStaticMarkup(React.createElement(overlay.component, {}))
+      assert.match(second, /class="pod-ws-name">Default workspace</)
+    } finally {
+      I.overlayStore.set({ workspaceId: null })
+    }
+  })
+
+  it('единственный воркспейс — название остаётся подписью, а не кнопкой', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const one = { items: [{ workspaceId: 'w1', title: 'Плагины', sessionIds: [] }] }
+    const workspaces = { list: { getSnapshot: () => one, subscribe: () => () => {} } }
+    const sessions = { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } }
+    const { ctx, registrations } = fakeCtx({ workspaces, sessions })
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+    I.overlayStore.set({ workspaceId: 'w1' })
+    try {
+      const html = renderToStaticMarkup(React.createElement(overlay.component, {}))
+      assert.match(html, /class="pod-head-title" title="Плагины">Плагины</)
+      assert.doesNotMatch(html, /pod-ws-switch/)
+    } finally {
+      I.overlayStore.set({ workspaceId: null })
+    }
+  })
+
+  it('переключение меняет только id панели; тот же воркспейс — закрыть лист', () => {
+    const start = SOURCE.indexOf('function toggleSwitch')
+    const end = SOURCE.indexOf('function togglePalette', start)
+    assert.ok(start > 0 && end > start)
+    const handlers = SOURCE.slice(start, end)
+    assert.match(handlers, /setSwitchOpen\(!switchOpen\)/)
+    assert.match(handlers, /setSwitchOpen\(false\)\s*\n\s*if \(id === workspaceId\) return\s*\n\s*overlayStore\.set\(\{ workspaceId: id \}\)/)
+    // Панель перемонтируется по воркспейсу: форма и открытые поля не едут.
+    assert.match(SOURCE, /h\(PodGroupsPanel, \{ key: state\.workspaceId, workspaceId: state\.workspaceId, translate: t \}\)/)
+  })
+
+  it('лист закрывается кликом мимо и Esc, не закрывая панель', () => {
+    const start = SOURCE.indexOf('// Лист воркспейсов закрывается кликом мимо него и Esc.')
+    const end = SOURCE.indexOf('function resetCreate', start)
+    assert.ok(start > 0 && end > start)
+    const effect = SOURCE.slice(start, end)
+    assert.match(effect, /if \(!switchOpen\) return undefined/)
+    assert.match(effect, /switchWrapRef\.current\.contains\(target\)/)
+    // Esc гасится в capture-фазе — иначе `useEscapeToClose` (bubble) закрыл бы панель.
+    assert.match(effect, /event\.stopPropagation\(\)/)
+    assert.match(effect, /document\.addEventListener\('keydown', onKeyDown, true\)/)
+    assert.match(effect, /document\.addEventListener\('pointerdown', onPointerDown, true\)/)
+  })
+
+  it('лист стоит под названием внутри панели, а не отдельным окном', () => {
+    assert.match(I.CSS, /\.pod-head\{position:relative;z-index:2;/)
+    assert.match(I.CSS, /\.pod-ws-wrap\{position:relative;display:flex;min-width:0\}/)
+    assert.match(I.CSS, /\.pod-ws-menu\{position:absolute;top:calc\(100% \+ 5px\);left:0;right:0;z-index:7;/)
+    // Название — то же 14px/600, что было у подписи: кнопка не меняет вид шапки.
+    assert.match(I.CSS, /\.pod-ws-switch\{[^}]*font-size:14px;font-weight:600;line-height:20px/)
+    assert.match(I.CSS, /\.pod-ws-switch\[aria-expanded="true"\] \.pod-ws-caret\{transform:rotate\(180deg\)\}/)
+    assert.match(I.CSS, /\.pod-ws-item\{[^}]*font-size:12px;line-height:16px/)
+    assert.match(I.CSS, /\.pod-ws-item\[data-current="true"\]\{color:/)
+    assert.match(I.CSS, /\.pod-ws-count\{[^}]*font-variant-numeric:tabular-nums/)
+  })
+})
+
 describe('перетаскивание сессии в группу', () => {
   function slice(from, to) {
     const start = SOURCE.indexOf(from)
