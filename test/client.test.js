@@ -103,8 +103,8 @@ describe('нормализация состояния', () => {
       },
     })
     assert.deepEqual(state.workspaces.w1.groups, [
-      { id: 'g1', name: 'Release', color: '#57b26a' },
-      { id: 'g2', name: 'Group', color: null },
+      { id: 'g1', name: 'Release', color: '#57b26a', children: [] },
+      { id: 'g2', name: 'Group', color: null, children: [] },
     ])
     assert.deepEqual(state.workspaces.w1.assignments, { s1: 'g1', s2: 'g2', s4: 'g1' })
     assert.equal(state.workspaces.w2, undefined)
@@ -725,9 +725,11 @@ describe('избранное, pin и порядок в интерфейсе', ()
     assert.ok(fav.definition.order < rows.find((entry) => entry.definition.id === 'podgroups-send').definition.order)
   })
 
-  it('поповер предлагает избранное первой строкой', () => {
-    assert.match(SOURCE, /\[favoritesItem\]\.concat\(entry\.groups\)/)
+  it('поповер предлагает избранное первой строкой, подгруппы — под своей группой', () => {
+    assert.match(SOURCE, /\[favoritesItem\]\.concat\(nodeItems\)/)
+    assert.match(SOURCE, /flattenNodes\(entry, 1\)/)
     assert.match(SOURCE, /groupId === FAV_KEY\) setFavorite\(workspaceId, sessionId, true\)/)
+    assert.match(SOURCE, /'data-depth': String\(node\.depth/)
   })
 })
 
@@ -793,6 +795,168 @@ describe('перетаскивание сессии в группу', () => {
   })
 })
 
+describe('подгруппы внутри группы', () => {
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
+  /** Воркспейс `w`: группа `g` с подгруппами `sub1`, `sub2`. */
+  function stateWithSubgroups() {
+    let state = I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'Release', color: '#57b26a' })
+    state = I.addGroup(state, 'w', { id: 'other', name: 'Infra', color: null })
+    state = I.addSubgroupIn(state, 'w', 'g', { id: 'sub1', name: 'Backend', color: '#e06666' })
+    return I.addSubgroupIn(state, 'w', 'g', { id: 'sub2', name: 'Frontend', color: null })
+  }
+
+  it('подгруппа добавляется в конец своей группы, id общий на всю запись', () => {
+    const state = stateWithSubgroups()
+    const entry = state.workspaces.w
+    assert.deepEqual(I.childrenOf(entry.groups[0]).map((child) => child.id), ['sub1', 'sub2'])
+    assert.deepEqual(I.childrenOf(entry.groups[1]), [], 'у соседней группы подгрупп нет')
+    assert.equal(I.addSubgroupIn(state, 'w', 'nope', { id: 'x', name: 'X', color: null }), state)
+    assert.equal(I.addSubgroupIn(state, 'w', 'g', { id: 'sub1', name: 'Dup', color: null }), state)
+    assert.equal(I.addSubgroupIn(state, 'w', 'g', { id: 'g', name: 'Clash', color: null }), state)
+  })
+
+  it('нормализация: подгруппы, дубли id, мусор и назначения в подгруппу', () => {
+    const out = I.normalizeState({
+      v: 1,
+      workspaces: {
+        w: {
+          groups: [
+            {
+              id: 'g1',
+              name: ' Release ',
+              color: '#57b26a',
+              children: [
+                { id: 's1', name: ' Backend ', color: '#e06666' },
+                { id: 's2', name: '   ', color: 'red' },
+                { id: 's1', name: 'dup' },
+                { id: 'g1', name: 'clash with group' },
+                null,
+              ],
+            },
+            { id: 'g2', name: 'Infra', children: 'nope' },
+          ],
+          assignments: { a: 's1', b: 'g1', c: 'gone' },
+          favorites: ['a'],
+          pinned: { s1: ['a'], g1: ['b'], gone: ['c'] },
+        },
+      },
+      sorts: { 'w\u0000s1': 'name', 'w\u0000g1': 'updated', 'w\u0000gone': 'name' },
+    })
+    const entry = out.workspaces.w
+    assert.deepEqual(entry.groups[0].children, [
+      { id: 's1', name: 'Backend', color: '#e06666' },
+      { id: 's2', name: 'Subgroup', color: null },
+    ])
+    assert.deepEqual(entry.groups[1].children, [])
+    assert.deepEqual(entry.assignments, { a: 's1', b: 'g1' })
+    assert.deepEqual(entry.favorites, [], 'назначение в подгруппу сильнее звезды')
+    assert.deepEqual(entry.pinned, { s1: ['a'], g1: ['b'] })
+    assert.deepEqual(out.sorts, { 'w\u0000s1': 'name', 'w\u0000g1': 'updated' })
+  })
+
+  it('сессия в подгруппе: уходит из обычного списка, считается в счётчике группы', () => {
+    let state = I.assignToGroup(stateWithSubgroups(), 'w', 's9', 'sub1')
+    const entry = state.workspaces.w
+    assert.equal(entry.assignments.s9, 'sub1')
+    const items = [{ workspaceId: 'w', sessionIds: ['s9', 'x'] }]
+    assert.deepEqual(I.hiddenSessionIds(state, items), ['s9'])
+    const snapshot = { byId: { s9: { id: 's9' }, x: { id: 'x' }, blank: { id: 'blank', blank: true } } }
+    assert.equal(I.countMembers(entry, 'g', ['s9', 'x', 'blank'], snapshot), 1)
+    assert.equal(I.countMembers(entry, 'sub1', ['s9', 'x'], snapshot), 1)
+    assert.equal(I.countMembers(entry, 'sub2', ['s9', 'x'], snapshot), 0)
+    assert.equal(I.countMembers(entry, 'g', ['s9'], snapshot, false), 0, 'своих сессий у группы нет')
+    assert.equal(I.countMembers(entry, 'nope', ['s9'], snapshot), 0)
+  })
+
+  it('переименование и цвет работают и для подгруппы', () => {
+    const state = stateWithSubgroups()
+    const renamed = I.renameNodeIn(state, 'w', 'sub1', 'API')
+    assert.equal(I.findNode(renamed.workspaces.w, 'sub1').node.name, 'API')
+    assert.equal(I.findNode(renamed.workspaces.w, 'sub1').parent.id, 'g')
+    const painted = I.setNodeColorIn(state, 'w', 'sub1', '#5b7cfa')
+    assert.equal(I.findNode(painted.workspaces.w, 'sub1').node.color, '#5b7cfa')
+    assert.equal(I.findNode(I.setNodeColorIn(painted, 'w', 'sub1', null).workspaces.w, 'sub1').node.color, null)
+    assert.equal(I.setNodeColorIn(state, 'w', 'sub1', 'red').workspaces.w.groups[0].children[0].color, null)
+    assert.equal(I.renameNodeIn(state, 'w', 'nope', 'X'), state)
+    assert.equal(I.setGroupColorIn(state, 'w', 'g', '#4aa8c9').workspaces.w.groups[0].color, '#4aa8c9')
+  })
+
+  it('удаление подгруппы возвращает её сессии, удаление группы — вместе с подгруппами', () => {
+    let state = I.assignToGroup(stateWithSubgroups(), 'w', 'a', 'sub1')
+    state = I.assignToGroup(state, 'w', 'b', 'g')
+    state = I.setGroupSortIn(state, 'w', 'sub1', 'name')
+    state = I.togglePinIn(state, 'w', 'sub1', 'a')
+
+    const afterSub = I.removeNodeIn(state, 'w', 'sub1')
+    assert.deepEqual(I.childrenOf(afterSub.workspaces.w.groups[0]).map((child) => child.id), ['sub2'])
+    assert.deepEqual(afterSub.workspaces.w.assignments, { b: 'g' })
+    assert.equal(afterSub.sorts['w\u0000sub1'], undefined)
+    assert.equal(afterSub.workspaces.w.pinned.sub1, undefined)
+
+    const afterGroup = I.removeNodeIn(state, 'w', 'g')
+    assert.deepEqual(afterGroup.workspaces.w.groups.map((group) => group.id), ['other'])
+    assert.deepEqual(afterGroup.workspaces.w.assignments, {})
+    assert.deepEqual(afterGroup.sorts, {})
+    assert.deepEqual(afterGroup.workspaces.w.pinned, {})
+  })
+
+  it('плоский список узлов: группа, её подгруппы, следующая группа', () => {
+    const entry = stateWithSubgroups().workspaces.w
+    assert.deepEqual(I.flattenNodes(entry, 1).map((row) => [row.node.id, row.depth]), [
+      ['g', 0], ['sub1', 1], ['sub2', 1], ['other', 0],
+    ])
+    assert.deepEqual(I.flattenNodes(entry, 0).map((row) => row.node.id), ['g', 'other'])
+    assert.equal(I.findGroup(entry, 'sub1'), null, 'подгруппа — не группа')
+    assert.equal(I.findNode(entry, 'sub1').parent.id, 'g')
+    assert.equal(I.findNode(entry, 'nope'), null)
+  })
+
+  it('карточка подгруппы вложена в карточку группы и не участвует в перестановке групп', () => {
+    const group = slice('function renderGroup(', 'var groups = entry.groups')
+    const sub = slice('function renderSubgroup', 'function renderSubAdd')
+
+    assert.match(group, /var children = childrenOf\(group\)/)
+    assert.match(group, /h\('div', \{ className: 'pod-subgroups' \}, children\.map/)
+    assert.match(group, /renderSubAdd\(group\)/)
+    assert.match(sub, /className: 'pod-group pod-subgroup'/)
+    assert.match(sub, /'data-pod-subgroup': ''/)
+    assert.doesNotMatch(sub, /data-pod-group/)
+    assert.doesNotMatch(sub, /pod-grip/)
+    assert.match(sub, /sessionDropHandlers\(child\.id\)/, 'на карточку подгруппы можно бросить сессию')
+    assert.match(sub, /renderSortSelect\(child\.id/)
+    assert.match(sub, /countSessions\(child\.id, false\)/)
+    assert.match(sub, /renderSessions\(child\.id\)/)
+  })
+
+  it('подгруппа создаётся из карточки группы: видимая кнопка и форма с именем и цветом', () => {
+    const add = slice('function renderSubAdd', 'var groups = entry.groups')
+    assert.match(add, /className: 'pod-subadd'/)
+    assert.match(add, /t\('subgroup\.add'\)/)
+    assert.match(add, /startSubCreate\(group\.id\)/)
+    assert.match(add, /submitSubCreate\(event, group\.id\)/)
+    assert.match(add, /className: 'pod-swatches'/)
+    assert.match(SOURCE, /function startSubCreate\(groupId\)\s*\{/)
+    assert.match(SOURCE, /createSubgroup\(workspaceId, groupId, name, subColor\)/)
+    assert.match(SOURCE, /function handleDelete\(nodeId\)[\s\S]*?deleteNode\(workspaceId, nodeId\)/)
+    assert.match(SOURCE, /function commitRename[\s\S]*?renameNode\(workspaceId, renamingId, renameDraft\)/)
+  })
+
+  it('подгруппа выглядит вложенной: отступ, прозрачный фон, отступы внутри', () => {
+    assert.match(I.CSS, /\.pod-subgroups\{[^}]*margin:2px 0 0 14px/)
+    assert.match(I.CSS, /\.pod-subgroup\{[^}]*background:transparent/)
+    assert.match(I.CSS, /\.pod-subgroup \.pod-sessions,\.pod-subgroup \.pod-palette\{padding-left:0\}/)
+    assert.match(I.CSS, /\.pod-subadd\{[^}]*font-size:11px/)
+    assert.match(I.CSS, /\.pod-pick-item\[data-depth="1"\]\{padding-left:18px\}/)
+  })
+})
+
 describe('CSS-контракт', () => {
   /** Кусок исходника между двумя маркерами. */
   function slice(from, to) {
@@ -820,32 +984,39 @@ describe('CSS-контракт', () => {
   })
 
   it('цвет меняется и после создания: заметная точка в шапке и капля в действиях', () => {
-    const group = slice('function renderGroup', 'var groups = entry.groups')
+    const helpers = slice('function renderColorDot', 'function renderFavorites')
 
     // Точка перестала быть 9-пиксельной мишенью: 16px кнопка с кружком внутри,
     // у группы без цвета кружок пунктирный (видно, что цвет можно задать).
     assert.match(I.CSS, /\.pod-dot\{[^}]*width:16px[^}]*cursor:pointer/)
     assert.match(I.CSS, /\.pod-dot-face\{[^}]*background:var\(--pod-color,transparent\)/)
     assert.match(I.CSS, /\.pod-dot\[data-empty="true"\] \.pod-dot-face\{[^}]*border-style:dashed/)
-    assert.match(group, /className: 'pod-dot-face'/)
-    assert.match(group, /'data-empty': colored \? 'false' : 'true'/)
+    assert.match(helpers, /className: 'pod-dot-face'/)
+    assert.match(helpers, /'data-empty': colored \? 'false' : 'true'/)
 
-    // Палитра открывается из двух мест: точка в шапке и кнопка-капля в
+    // Палитра открывается из двух мест: кружок в шапке и кнопка-капля в
     // действиях карточки — рядом с переименованием, а не «где-то в точке».
     assert.match(SOURCE, /function togglePalette\(groupId\)\s*\{\s*setPaletteId\(paletteId === groupId \? null : groupId\)/)
-    assert.equal(group.match(/togglePalette\(group\.id\)/g).length, 2)
-    assert.equal(group.match(/className: 'pod-mini'/g).length, 2, 'цвет и карандаш — обычные кнопки действий')
-    assert.match(group, /className: 'pod-mini danger'/)
-    assert.ok(group.indexOf("h(DropletGlyph") < group.indexOf("h(PencilGlyph"), 'капля — перед карандашом')
+    assert.equal(helpers.match(/togglePalette\(node\.id\)/g).length, 2)
+    assert.equal(helpers.match(/className: 'pod-mini'/g).length, 2, 'цвет и карандаш — обычные кнопки действий')
+    assert.match(helpers, /className: 'pod-mini danger'/)
+    assert.ok(helpers.indexOf("h(DropletGlyph") < helpers.indexOf("h(PencilGlyph"), 'капля — перед карандашом')
     assert.match(SOURCE, /function DropletGlyph\(props\)[\s\S]*?fill: color === null \? 'none' : color/)
 
     // Палитра подписана — «Цвет группы», а не безымянный ряд кружков.
-    assert.match(group, /className: 'pod-palette-lab'/)
+    assert.match(helpers, /className: 'pod-palette-lab'/)
     assert.match(I.CSS, /\.pod-palette-lab\{/)
 
     // В поповере «в группу» тот же цвет — уже маркер, а не кнопка.
     assert.match(SOURCE, /className: 'pod-mark'/)
     assert.match(I.CSS, /\.pod-mark\{[^}]*width:9px/)
+
+    // Карточки обоих уровней собираются одними и теми же хелперами.
+    const group = slice('function renderGroup(', 'var groups = entry.groups')
+    assert.match(group, /renderColorDot\(group, false\)/)
+    assert.match(group, /renderActs\(group, false\)/)
+    assert.match(group, /renderColorDot\(child, true\)/)
+    assert.match(group, /renderActs\(child, true\)/)
   })
 
   it('поповер выше кадрового оверлея (z-index слоя — 20)', () => {

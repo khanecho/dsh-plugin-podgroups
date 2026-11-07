@@ -8,6 +8,10 @@
 #     group with its sessions; the color stays editable afterwards — a swatch
 #     button in the card head and a droplet button in the card actions open the
 #     same labelled palette), reorderable by their left grip,
+#   - a group can hold subgroups (one level of nesting): each with its own name,
+#     colour, sort order, counter and sessions, created from the "+ Subgroup"
+#     button at the bottom of the group card; a group's counter adds its own
+#     sessions and those of its subgroups,
 #   - every session row gains a hover button that sends the session to a group
 #     (fuzzy-filtered list), and a session that belongs to a group disappears
 #     from the normal workspace list,
