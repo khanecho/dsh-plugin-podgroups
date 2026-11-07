@@ -1078,17 +1078,22 @@ describe('лист воркспейсов', () => {
     assert.match(SOURCE, /h\(PodGroupsPanel, \{ key: state\.workspaceId, workspaceId: state\.workspaceId, translate: t \}\)/)
   })
 
-  it('лист закрывается кликом мимо и Esc, не закрывая панель', () => {
-    const start = SOURCE.indexOf('// Лист воркспейсов закрывается кликом мимо него и Esc.')
-    const end = SOURCE.indexOf('function resetCreate', start)
+  it('лист и настройки закрываются кликом мимо и Esc, не закрывая панель', () => {
+    // Оба листа в шапке гасятся одним хуком: семантика (клик мимо + Esc в
+    // capture-фазе) не должна разъезжаться между ними.
+    assert.match(SOURCE, /useSheetDismiss\(switchWrapRef, switchOpen, setSwitchOpen\)/)
+    assert.match(SOURCE, /useSheetDismiss\(settingsWrapRef, settingsOpen, setSettingsOpen\)/)
+    const start = SOURCE.indexOf('function useSheetDismiss')
+    const end = SOURCE.indexOf('// ── Второй сайдбар', start)
     assert.ok(start > 0 && end > start)
-    const effect = SOURCE.slice(start, end)
-    assert.match(effect, /if \(!switchOpen\) return undefined/)
-    assert.match(effect, /switchWrapRef\.current\.contains\(target\)/)
+    const hook = SOURCE.slice(start, end)
+    assert.match(hook, /if \(!open\) return undefined/)
+    assert.match(hook, /wrapRef\.current\.contains\(target\)/)
     // Esc гасится в capture-фазе — иначе `useEscapeToClose` (bubble) закрыл бы панель.
-    assert.match(effect, /event\.stopPropagation\(\)/)
-    assert.match(effect, /document\.addEventListener\('keydown', onKeyDown, true\)/)
-    assert.match(effect, /document\.addEventListener\('pointerdown', onPointerDown, true\)/)
+    assert.match(hook, /event\.stopPropagation\(\)/)
+    assert.match(hook, /document\.addEventListener\('keydown', onKeyDown, true\)/)
+    assert.match(hook, /document\.addEventListener\('pointerdown', onPointerDown, true\)/)
+    assert.match(hook, /document\.removeEventListener\('keydown', onKeyDown, true\)/)
   })
 
   it('лист стоит под названием внутри панели, а не отдельным окном', () => {
@@ -1101,6 +1106,101 @@ describe('лист воркспейсов', () => {
     assert.match(I.CSS, /\.pod-ws-item\{[^}]*font-size:12px;line-height:16px/)
     assert.match(I.CSS, /\.pod-ws-item\[data-current="true"\]\{color:/)
     assert.match(I.CSS, /\.pod-ws-count\{[^}]*font-variant-numeric:tabular-nums/)
+  })
+})
+
+describe('настройки из шапки панели', () => {
+  const RU = (key, params) => {
+    const text = I.RU[key] === undefined ? key : I.RU[key]
+    if (params === undefined) return text
+    return text.replace(/\{(\w+)\}/g, (match, name) => (params[name] === undefined ? match : String(params[name])))
+  }
+
+  function panelHtml(items = [{ workspaceId: 'w1', title: 'Плагины', sessionIds: [] }]) {
+    const workspaces = { list: { getSnapshot: () => ({ items }), subscribe: () => () => {} } }
+    const sessions = { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } }
+    const { ctx, registrations } = fakeCtx({ workspaces, sessions })
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+    I.overlayStore.set({ workspaceId: 'w1' })
+    try {
+      return ReactDomServer.renderToStaticMarkup(React.createElement(overlay.component, {}))
+    } finally {
+      I.overlayStore.set({ workspaceId: null })
+    }
+  }
+
+  it('шестерёнка стоит в шапке рядом с крестиком, попап закрыт по умолчанию', () => {
+    const html = panelHtml()
+    // Кнопка: та же иконка-кнопка, что и крестик, но со своей подписью и
+    // семантикой раскрывающегося попапа.
+    const gear = html.match(/<button[^>]*aria-haspopup="dialog"[^>]*>/)
+    assert.ok(gear, 'шестерёнки нет')
+    assert.match(gear[0], /class="pod-iconbtn"/)
+    assert.match(gear[0], /title="Panel settings"/)
+    assert.match(gear[0], /aria-expanded="false"/)
+    // Порядок в шапке: сначала настройки, потом крестик — шестерёнка «возле exit».
+    assert.ok(html.indexOf('Panel settings') < html.indexOf('aria-label="Close"'))
+    // Закрытый попап не рендерится, а страница настроек в панели — только в нём.
+    assert.doesNotMatch(html, /pod-set-pop/)
+    assert.doesNotMatch(html, /pod-set-range/)
+  })
+
+  it('попап отдаёт ту же страницу настроек, что карточка плагина', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    I.setSidebarOpacity(1)
+    try {
+      const html = renderToStaticMarkup(React.createElement(I.PanelSettingsMenu, { translate: RU }))
+      assert.match(html, /class="pod-set-pop"/)
+      assert.match(html, /role="dialog"/)
+      assert.match(html, /aria-label="Панель групп"/)
+      assert.match(html, /class="pod-set-pop-title">Панель групп</)
+      // Внутри — SettingsPage без оболочки менеджера плагинов.
+      assert.match(html, /class="pod-set"/)
+      assert.match(html, /<input[^>]*type="range"/)
+      assert.match(html, /min="30"/)
+      assert.match(html, /max="100"/)
+      assert.match(html, /step="5"/)
+      assert.match(html, /value="100"/)
+      assert.match(html, /class="pod-set-val">100%</)
+      assert.match(html, /Непрозрачность сайдбара/)
+      assert.match(html, /<button[^>]*disabled=""[^>]*>Сбросить</)
+    } finally {
+      I.setSidebarOpacity(1)
+    }
+    I.setSidebarOpacity(0.5)
+    try {
+      const half = renderToStaticMarkup(React.createElement(I.PanelSettingsMenu, { translate: RU }))
+      assert.match(half, /value="50"/)
+      // На 50% сброс уже осмыслен — кнопка доступна.
+      assert.doesNotMatch(half, /<button[^>]*disabled/)
+    } finally {
+      I.setSidebarOpacity(1)
+    }
+  })
+
+  it('лист воркспейсов и настройки закрывают друг друга', () => {
+    const start = SOURCE.indexOf('function toggleSwitch')
+    const end = SOURCE.indexOf('function togglePalette', start)
+    assert.ok(start > 0 && end > start)
+    const handlers = SOURCE.slice(start, end)
+    assert.match(handlers, /function toggleSwitch\(\) \{\s*\n\s*setSettingsOpen\(false\)/)
+    assert.match(handlers, /function toggleSettings\(\) \{\s*\n\s*setSwitchOpen\(false\)/)
+    assert.match(handlers, /setSettingsOpen\(!settingsOpen\)/)
+  })
+
+  it('попап — абсолютный лист внутри шапки панели, а не второе окно', () => {
+    assert.match(I.CSS, /\.pod-head-actions\{display:flex;align-items:center;gap:2px;flex:none\}/)
+    assert.match(I.CSS, /\.pod-set-wrap\{position:relative;display:flex;flex:none\}/)
+    assert.match(I.CSS, /\.pod-set-pop\{position:absolute;top:calc\(100% \+ 5px\);right:0;z-index:8;/)
+    // Ползунок в 272-пиксельном попапе переезжает на свою строку, иначе
+    // подпись «Прозрачность панели», ползунок и число не влезают в ряд.
+    assert.match(I.CSS, /\.pod-set-pop \.pod-set-row\{flex-wrap:wrap;/)
+    assert.match(I.CSS, /\.pod-set-pop \.pod-set-range\{order:3;width:100%\}/)
+    assert.match(I.CSS, /\.pod-set-pop \.pod-set-val\{margin-left:auto\}/)
+    // Своя иконка, а не `primitives.<Имя><размер>`: ядро переименовывает размеры.
+    assert.match(SOURCE, /function GearGlyph\(props\)/)
+    assert.doesNotMatch(SOURCE, /primitives\.\w*(Gear|Settings)\w*/)
   })
 })
 

@@ -23,6 +23,9 @@
 #   - the panel header shows ONE workspace, but its title is a button: it opens
 #     a list of live workspaces (the open one is ticked, each row shows its
 #     group count) and a click switches the panel to that workspace's groups.
+#   - a gear next to the close cross opens the plugin's settings (sidebar
+#     opacity) right inside the panel: the same SettingsPage the plugin card in
+#     Plugins renders, so the two entry points cannot drift apart.
 - insert:
     - id: podgroups
       name: '@khanecho/dsh-plugin-podgroups'
