@@ -731,6 +731,68 @@ describe('избранное, pin и порядок в интерфейсе', ()
   })
 })
 
+describe('перетаскивание сессии в группу', () => {
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
+  it('ключ строки списка: `session:` — сессия, `workspace:` — нет', () => {
+    assert.equal(I.sessionIdOfRowKey('session:s1'), 's1')
+    assert.equal(I.sessionIdOfRowKey('workspace:w1'), null)
+    assert.equal(I.sessionIdOfRowKey('session:'), null)
+    assert.equal(I.sessionIdOfRowKey(null), null)
+    assert.equal(I.sessionIdOfRowKey(42), null)
+  })
+
+  it('payload броска принимается только для живой непустой сессии', () => {
+    const byId = { s1: { id: 's1' }, blank: { id: 'blank', blank: true } }
+    assert.equal(I.droppableSessionId('s1', byId), 's1')
+    // пустая сессия-черновик: её нечем показать в группе
+    assert.equal(I.droppableSessionId('blank', byId), null)
+    // ключ воркспейса из той же полосы `text/plain`
+    assert.equal(I.droppableSessionId('w1', byId), null)
+    assert.equal(I.droppableSessionId('', byId), null)
+    assert.equal(I.droppableSessionId('s1', null), null)
+    assert.equal(I.droppableSessionId(undefined, byId), null)
+  })
+
+  it('drop кладёт сессию в группу, на карточку избранного — в избранное', () => {
+    const panel = slice('function sessionDropHandlers', 'function beginDrag')
+    assert.match(panel, /droppableSessionId\(payload, byId\)/)
+    assert.match(panel, /assignSession\(workspaceId, sessionId, groupId\)/)
+    assert.match(panel, /setFavorite\(workspaceId, sessionId, true\)/)
+    // чужая сессия (другой воркспейс) не назначается: группа её не показала бы
+    assert.match(panel, /workspaceOf\(wsSnap, sessionId\) !== workspaceId/)
+    assert.match(panel, /dropEffect = draggedHere \? 'move' : 'none'/)
+  })
+
+  it('панель не закрывается на pointerdown по строке сессии — там начинается drag', () => {
+    const hook = slice('function useOutsideToClose', 'function closeOverlay')
+    assert.match(hook, /data-row-key\^="session:"/)
+    assert.match(hook, /addEventListener\('click', onClick, true\)/)
+    // pointerdown мимо панели по-прежнему закрывает
+    assert.match(hook, /close\(\)/)
+  })
+
+  it('карточка помечается как цель броска, список — как «тащат сессию»', () => {
+    assert.match(SOURCE, /'data-drop-session': cardDropId === (?:\w+\.id|FAV_KEY) \? 'true' : 'false'/)
+    assert.match(SOURCE, /'data-session-drag': draggedHere \? 'true' : 'false'/)
+    assert.match(SOURCE, /Object\.assign\(cardAttrs, sessionDropHandlers\(group\.id\)\)/)
+    assert.match(SOURCE, /sessionDropHandlers\(FAV_KEY\)/)
+  })
+
+  it('отслеживание dragstart/dragend висит на документе в capture-фазе', () => {
+    assert.match(SOURCE, /document\.addEventListener\('dragstart', onDragStart, true\)/)
+    assert.match(SOURCE, /document\.addEventListener\('dragend', onDragEnd, true\)/)
+    assert.match(SOURCE, /installSessionDragTracking\(\)/)
+    assert.match(SOURCE, /'podgroups: session drag'/)
+  })
+})
+
 describe('CSS-контракт', () => {
   it('левая половина никак не тронута: делитель — только подсказка', () => {
     assert.match(I.CSS, /\[data-row-key\^="workspace:"\]\{position:relative\}/)
@@ -750,6 +812,11 @@ describe('CSS-контракт', () => {
 
   it('поповер выше кадрового оверлея (z-index слоя — 20)', () => {
     assert.match(I.CSS, /\.pod-pick\{position:fixed;z-index:2147483000/)
+  })
+
+  it('бросок сессии подсвечивает карточки: пунктир у всех, кольцо у цели', () => {
+    assert.match(I.CSS, /\.pod-list\[data-session-drag="true"\] \.pod-group\{outline:1px dashed var\(--dsw-alias-state-business-primary/)
+    assert.match(I.CSS, /\.pod-list \.pod-group\[data-drop-session="true"\]\{outline:2px solid var\(--dsw-alias-state-business-primary/)
   })
 
   it('никаких хешированных классов ядра', () => {

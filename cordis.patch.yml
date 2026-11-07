@@ -8,7 +8,9 @@
 #     group with its sessions), reorderable by their left grip,
 #   - every session row gains a hover button that sends the session to a group
 #     (fuzzy-filtered list), and a session that belongs to a group disappears
-#     from the normal workspace list.
+#     from the normal workspace list,
+#   - a session row can also be DRAGGED from the normal list onto a group card
+#     (the panel stays open during the drag and takes the drop).
 - insert:
     - id: podgroups
       name: '@khanecho/dsh-plugin-podgroups'
