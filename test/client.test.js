@@ -1511,7 +1511,8 @@ describe('свёрнутые группы и подгруппы', () => {
     assert.match(name, /role: 'button'/)
     assert.match(name, /tabIndex: 0/)
     assert.match(name, /'aria-expanded': collapsed \? 'false' : 'true'/)
-    assert.match(name, /onClick: function \(\) \{ toggleCollapsed\(workspaceId, node\.id\) \}/)
+    // Точная форма обработчика клика — в тестах выделения (там же и гард).
+    assert.match(name, /onClick: function \(\) \{[\s\S]{0,400}?toggleCollapsed\(workspaceId, node\.id\)/)
     assert.match(name, /event\.key !== 'Enter' && event\.key !== ' '/)
     assert.match(name, /var collapsed = isCollapsed\(state, workspaceId, node\.id\)/)
     assert.match(SOURCE, /function toggleCollapsed\(workspaceId, nodeId\)\s*\{\s*updateGroups\(function \(state\) \{ return toggleCollapsedIn\(state, workspaceId, nodeId\) \}\)/)
@@ -1711,6 +1712,60 @@ describe('свёрнутые группы и подгруппы', () => {
 
     assert.match(favorites, /renderName\(\{ id: FAV_KEY, name: t\('panel\.favorites'\) \}, false\)/)
     assert.match(favorites, /collapsed \? null : renderSessions\(FAV_KEY\)/)
+  })
+})
+
+/**
+ * Имя карточки — и кнопка, и обычный текст: двойной/тройной клик не должен
+ * выделять слово и абзац, а выделение мышью (hold-and-drag) и копирование
+ * названия должны остаться.
+ */
+describe('имя карточки: выделение и клик', () => {
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
+  it('двойной и тройной клик гасятся, первый клик не трогается', () => {
+    const name = slice('function renderName', 'function renderActs')
+    // Отменяется только второй и следующие mousedown (detail 2, 3, …): слово и
+    // абзац двойным/тройным кликом не выделяются.
+    assert.match(name, /onMouseDown: function \(event\) \{\s*if \(event\.detail > 1\) event\.preventDefault\(\)\s*\}/)
+    // Никакого безусловного гашения: иначе hold-and-drag не выделил бы ничего.
+    const mousedown = name.slice(name.indexOf('onMouseDown'), name.indexOf('onClick'))
+    assert.equal(mousedown.match(/preventDefault\(\)/g).length, 1)
+    // Простое `user-select:none` — негодное решение: оно отняло бы выделение.
+    assert.doesNotMatch(I.CSS, /\.pod-name\{[^}]*user-select/)
+    assert.doesNotMatch(I.CSS, /\.pod-name-text\{[^}]*user-select/)
+  })
+
+  it('выделение мышью не сворачивает карточку', () => {
+    const name = slice('function renderName', 'function renderActs')
+    assert.match(name, /if \(hasTextSelection\(\)\) return\s*\n?\s*toggleCollapsed\(workspaceId, node\.id\)/)
+    // Клавиатура (Enter/Space) по-прежнему переключает без всяких проверок.
+    assert.match(name, /event\.key !== 'Enter' && event\.key !== ' '/)
+  })
+
+  it('hasTextSelection: пустое выделение и среда без getSelection — false', () => {
+    const saved = WINDOW.getSelection
+    try {
+      delete WINDOW.getSelection
+      assert.equal(I.hasTextSelection(), false, 'вне браузера выделения нет')
+      WINDOW.getSelection = () => null
+      assert.equal(I.hasTextSelection(), false)
+      WINDOW.getSelection = () => ({ toString: () => '' })
+      assert.equal(I.hasTextSelection(), false, 'пустое выделение — не выделение')
+      WINDOW.getSelection = () => ({ toString: () => '\n  ' })
+      assert.equal(I.hasTextSelection(), false, 'одни пробелы — тоже пусто')
+      WINDOW.getSelection = () => ({ toString: () => 'LLM learning' })
+      assert.equal(I.hasTextSelection(), true)
+    } finally {
+      if (saved === undefined) delete WINDOW.getSelection
+      else WINDOW.getSelection = saved
+    }
   })
 })
 
