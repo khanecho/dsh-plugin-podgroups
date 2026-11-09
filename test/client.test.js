@@ -1429,7 +1429,11 @@ describe('подгруппы внутри группы', () => {
     assert.match(I.CSS, /\.pod-subgroup\[data-sub-drop="before"\]::before\{[^}]*top:-4px/)
     assert.match(I.CSS, /\.pod-subgroup\[data-sub-drop="after"\]::after\{[^}]*bottom:-4px/)
     assert.match(I.CSS, /\.pod-subgroup\[data-dragging="true"\]\{opacity:\.55\}/)
-    assert.match(I.CSS, /\.pod-grip-sub\{width:8px;height:16px/)
+    // Сам грip подгруппы узкий (8×16), но цель захвата шире: невидимый
+    // `::before` тянется влево на 9px. Вправо нельзя — там сразу кружок цвета,
+    // и захват отнял бы у него клики, поэтому `right:0`.
+    assert.match(I.CSS, /\.pod-grip-sub\{position:relative;width:8px;height:16px/)
+    assert.match(I.CSS, /\.pod-grip-sub::before\{content:"";position:absolute;top:0;bottom:0;left:-9px;right:0\}/)
   })
 
   it('moveSubgroupIn переставляет подгруппы внутри группы, не трогая соседей', () => {
