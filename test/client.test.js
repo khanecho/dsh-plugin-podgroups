@@ -846,7 +846,8 @@ describe('избранное, pin и порядок в интерфейсе', ()
     assert.match(favorites, /renderSortSelect\(FAV_KEY/)
     assert.doesNotMatch(favorites, /pod-grip/)
     assert.doesNotMatch(favorites, /group\.delete|group\.rename|group\.color/)
-    assert.doesNotMatch(favorites, /data-pod-group/)
+    // Атрибутная форма: в комментарии к `renderGroup` эти слова упоминаются.
+    assert.doesNotMatch(favorites, /'data-pod-group': ''/)
   })
 
   it('порядок выбирается селектором с тремя подписями', () => {
@@ -1395,7 +1396,7 @@ describe('подгруппы внутри группы', () => {
     assert.equal(I.findNode(entry, 'nope'), null)
   })
 
-  it('карточка подгруппы вложена в карточку группы и не участвует в перестановке групп', () => {
+  it('карточка подгруппы вложена в карточку группы и переставляется своим грipом', () => {
     const group = slice('function renderGroup(', 'var groups = entry.groups')
     const sub = slice('function renderSubgroup', 'function renderSubAdd')
 
@@ -1405,11 +1406,47 @@ describe('подгруппы внутри группы', () => {
     assert.match(sub, /className: 'pod-group pod-subgroup'/)
     assert.match(sub, /'data-pod-subgroup': ''/)
     assert.doesNotMatch(sub, /data-pod-group/)
-    assert.doesNotMatch(sub, /pod-grip/)
     assert.match(sub, /sessionDropHandlers\(child\.id\)/, 'на карточку подгруппы можно бросить сессию')
     assert.match(sub, /renderSortSelect\(child\.id/)
     assert.match(sub, /countSessions\(child\.id, false\)/)
     assert.match(sub, /renderSessions\(child\.id\)/)
+
+    // Грip есть и зовёт перестановку ПОДГРУПП: `beginSubDrag` считает середины
+    // только `[data-pod-subgroup]` внутри своей карточки, поэтому подгруппа
+    // переставляется внутри родителя, а группы — по-прежнему своим `beginDrag`.
+    assert.match(sub, /className: 'pod-grip pod-grip-sub'/)
+    assert.match(sub, /beginSubDrag\(event, group, child, index\)/)
+    assert.match(sub, /moveSubgroupByKeyboard\(event, group, child, index\)/)
+    assert.match(SOURCE, /function beginSubDrag\(event, group, child, index\)/)
+    assert.match(SOURCE, /querySelectorAll\('\[data-pod-subgroup\]'\)/)
+    assert.match(SOURCE, /function moveSubgroup\(workspaceId, groupId, childId, toIndex\)/)
+    assert.match(SOURCE, /function moveSubgroupIn\(state, workspaceId, groupId, childId, toIndex\)/)
+    assert.match(SOURCE, /moveSubgroup\(workspaceId, drag\.groupId, drag\.id, drag\.target\)/)
+
+    // Линия вставки подгрупп — свой атрибут: `data-drop` принадлежит группам.
+    assert.match(sub, /attrs\['data-sub-drop'\] = 'before'/)
+    assert.match(sub, /attrs\['data-sub-drop'\] = 'after'/)
+    assert.match(I.CSS, /\.pod-subgroup\[data-sub-drop="before"\]::before\{[^}]*top:-4px/)
+    assert.match(I.CSS, /\.pod-subgroup\[data-sub-drop="after"\]::after\{[^}]*bottom:-4px/)
+    assert.match(I.CSS, /\.pod-subgroup\[data-dragging="true"\]\{opacity:\.55\}/)
+    assert.match(I.CSS, /\.pod-grip-sub\{width:8px;height:16px/)
+  })
+
+  it('moveSubgroupIn переставляет подгруппы внутри группы, не трогая соседей', () => {
+    const state = stateWithSubgroups()
+    const moved = I.moveSubgroupIn(state, 'w', 'g', 'sub2', 0)
+    assert.deepEqual(I.childrenOf(moved.workspaces.w.groups[0]).map((node) => node.id), ['sub2', 'sub1'])
+    assert.deepEqual(moved.workspaces.w.groups.map((group) => group.id), ['g', 'other'], 'порядок групп не меняется')
+
+    // Обратно — тот же вызов с индексом за концом списка.
+    const back = I.moveSubgroupIn(moved, 'w', 'g', 'sub2', 2)
+    assert.deepEqual(I.childrenOf(back.workspaces.w.groups[0]).map((node) => node.id), ['sub1', 'sub2'])
+
+    // No-op: бросить на себя, неизвестный узел, чужая группа, чужой воркспейс.
+    assert.equal(I.moveSubgroupIn(state, 'w', 'g', 'sub1', 0), state)
+    assert.equal(I.moveSubgroupIn(state, 'w', 'g', 'nope', 1), state)
+    assert.equal(I.moveSubgroupIn(state, 'w', 'other', 'sub1', 0), state)
+    assert.equal(I.moveSubgroupIn(state, 'nope', 'g', 'sub1', 0), state)
   })
 
   it('подгруппа создаётся из карточки группы: видимая кнопка и форма с именем и цветом', () => {
@@ -1465,7 +1502,7 @@ describe('CSS-контракт', () => {
     assert.match(I.CSS, /\.pod-group\[data-colored="true"\]\{border-left-color:var\(--pod-color/)
   })
 
-  it('цвет меняется и после создания: заметная точка в шапке и капля в действиях', () => {
+  it('цвет меняется и после создания: единственная кнопка — кружок в шапке', () => {
     const helpers = slice('function renderColorDot', 'function renderFavorites')
 
     // Точка перестала быть 9-пиксельной мишенью: 16px кнопка с кружком внутри,
@@ -1476,14 +1513,15 @@ describe('CSS-контракт', () => {
     assert.match(helpers, /className: 'pod-dot-face'/)
     assert.match(helpers, /'data-empty': colored \? 'false' : 'true'/)
 
-    // Палитра открывается из двух мест: кружок в шапке и кнопка-капля в
-    // действиях карточки — рядом с переименованием, а не «где-то в точке».
+    // Палитра открывается из ОДНОГО места — кружка в шапке. Капли в полосе
+    // действий больше нет: две кнопки на одно действие ставили вопрос, какая
+    // из них «настоящая», а палитра всё равно общая.
     assert.match(SOURCE, /function togglePalette\(groupId\)\s*\{\s*setPaletteId\(paletteId === groupId \? null : groupId\)/)
-    assert.equal(helpers.match(/togglePalette\(node\.id\)/g).length, 2)
-    assert.equal(helpers.match(/className: 'pod-mini'/g).length, 2, 'цвет и карандаш — обычные кнопки действий')
+    assert.equal(helpers.match(/togglePalette\(node\.id\)/g).length, 1)
+    assert.equal(helpers.match(/className: 'pod-mini'/g).length, 1, 'в действиях — только карандаш')
     assert.match(helpers, /className: 'pod-mini danger'/)
-    assert.ok(helpers.indexOf("h(DropletGlyph") < helpers.indexOf("h(PencilGlyph"), 'капля — перед карандашом')
-    assert.match(SOURCE, /function DropletGlyph\(props\)[\s\S]*?fill: color === null \? 'none' : color/)
+    assert.doesNotMatch(helpers, /DropletGlyph/)
+    assert.doesNotMatch(SOURCE, /function DropletGlyph\(props\)/)
 
     // Палитра подписана — «Цвет группы», а не безымянный ряд кружков.
     assert.match(helpers, /className: 'pod-palette-lab'/)
