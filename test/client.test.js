@@ -1477,6 +1477,243 @@ describe('подгруппы внутри группы', () => {
   })
 })
 
+/**
+ * Свёрнутые группы и подгруппы: клик по имени — один вход (двойной клик на
+ * переименование убран), состояние живёт в карте `collapsed` документа хоста и
+ * переживает правки, слияние вкладок и удаление соседей.
+ */
+describe('свёрнутые группы и подгруппы', () => {
+  function slice(from, to) {
+    const start = SOURCE.indexOf(from)
+    assert.ok(start > 0, `нет ${from}`)
+    const end = SOURCE.indexOf(to, start)
+    assert.ok(end > start, `нет ${to} после ${from}`)
+    return SOURCE.slice(start, end)
+  }
+
+  /** Воркеспейс `w`: группа `g` с подгруппами `sub1`, `sub2`, плюс `other`. */
+  function stateWithNodes() {
+    let state = I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'Release', color: '#57b26a' })
+    state = I.addGroup(state, 'w', { id: 'other', name: 'Infra', color: null })
+    state = I.addSubgroupIn(state, 'w', 'g', { id: 'sub1', name: 'Backend', color: null })
+    return I.addSubgroupIn(state, 'w', 'g', { id: 'sub2', name: 'Frontend', color: null })
+  }
+
+  it('клик по имени сворачивает: двойного клика на переименование больше нет', () => {
+    const name = slice('function renderName', 'function renderActs')
+
+    // Две дороги к одному действию убраны: переименование — только карандаш.
+    assert.doesNotMatch(name, /onDoubleClick/)
+    assert.doesNotMatch(SOURCE, /onDoubleClick/, 'двойной клик не остался ни у одной карточки')
+    assert.match(slice('function renderActs', 'function renderPalette'), /onClick: function \(\) \{ startRename\(node\) \}/)
+
+    // Имя — кнопка-переключатель: клик и Enter/Space, состояние в aria-expanded.
+    assert.match(name, /role: 'button'/)
+    assert.match(name, /tabIndex: 0/)
+    assert.match(name, /'aria-expanded': collapsed \? 'false' : 'true'/)
+    assert.match(name, /onClick: function \(\) \{ toggleCollapsed\(workspaceId, node\.id\) \}/)
+    assert.match(name, /event\.key !== 'Enter' && event\.key !== ' '/)
+    assert.match(name, /var collapsed = isCollapsed\(state, workspaceId, node\.id\)/)
+    assert.match(SOURCE, /function toggleCollapsed\(workspaceId, nodeId\)\s*\{\s*updateGroups\(function \(state\) \{ return toggleCollapsedIn\(state, workspaceId, nodeId\) \}\)/)
+
+    // Шеврон — индикатор, а не вторая кнопка: внутри у него только класс и
+    // aria-hidden (никаких обработчиков), а `toggleCollapsed` вызывается ровно
+    // из двух мест одного элемента — клика и клавиши.
+    assert.match(name, /h\('span', \{ className: 'pod-caret', 'aria-hidden': 'true' \}, h\(ChevronGlyph, \{ size: 9 \}\)\)/)
+    assert.match(name, /className: 'pod-name-text'/)
+    assert.equal(name.match(/toggleCollapsed\(workspaceId, node\.id\)/g).length, 2)
+  })
+
+  it('свёрнутость — карта «воркспейс + узел», а не флаг на узле', () => {
+    const state = stateWithNodes()
+    assert.deepEqual(I.emptyState().collapsed, {})
+
+    const on = I.toggleCollapsedIn(state, 'w', 'g')
+    assert.equal(I.isCollapsed(on, 'w', 'g'), true)
+    assert.equal(I.isCollapsed(on, 'w', 'other'), false)
+    assert.deepEqual(on.collapsed, { 'w\u0000g': true })
+    // Флага на самом узле нет: узлы пересобирают нормализация и объединение
+    // снимков, и флаг терялся бы при каждом слиянии вкладок.
+    assert.equal(on.workspaces.w.groups[0].collapsed, undefined)
+
+    const off = I.toggleCollapsedIn(on, 'w', 'g')
+    assert.equal(I.isCollapsed(off, 'w', 'g'), false)
+    assert.deepEqual(off.collapsed, {}, 'повторный клик разворачивает, а не копит запись')
+
+    // Подгруппа адресуется тем же ключом, избранное — тоже (у него нет записи
+    // в groups, но карточка сворачивается как любая другая).
+    assert.equal(I.isCollapsed(I.toggleCollapsedIn(state, 'w', 'sub1'), 'w', 'sub1'), true)
+    assert.equal(I.isCollapsed(I.toggleCollapsedIn(state, 'w', I.FAV_KEY), 'w', I.FAV_KEY), true)
+
+    // No-op: выдуманный узел, чужой воркспейс, мусор вместо id.
+    assert.equal(I.toggleCollapsedIn(state, 'w', 'nope'), state)
+    assert.equal(I.toggleCollapsedIn(state, 'nope', 'g'), state)
+    assert.equal(I.toggleCollapsedIn(state, 'w', ''), state)
+    assert.equal(I.toggleCollapsedIn(state, 'w', 42), state)
+    assert.equal(I.isCollapsed(null, 'w', 'g'), false)
+    assert.equal(I.isCollapsed({ workspaces: {}, collapsed: 'nope' }, 'w', 'g'), false)
+  })
+
+  it('нормализация: свёрнутость без адресата и не-`true` отбрасываются', () => {
+    const out = I.normalizeState({
+      workspaces: { w: { groups: [{ id: 'g', name: 'G' }, { id: 'g2', name: 'G2' }] } },
+      collapsed: {
+        'w\u0000g': true,
+        'w\u0000g2': false,
+        'w\u0000gone': true,
+        'nope\u0000g': true,
+        'w': true,
+        'w\u0000': true,
+      },
+    })
+    assert.deepEqual(out.collapsed, { 'w\u0000g': true })
+    assert.deepEqual(I.normalizeState({ collapsed: null }).collapsed, {})
+    assert.deepEqual(I.normalizeState({ collapsed: ['w\u0000g'] }).collapsed, {})
+  })
+
+  it('правки групп не теряют свёрнутость — и вообще поля, о которых не знают', () => {
+    // Состояние собирается копией от текущего (`withState`), а не литералом
+    // `{v, workspaces, settings, seen, sorts}`: поля, добавленные позже, не
+    // должны исчезать от правки имени соседнего узла.
+    const base = Object.assign(I.toggleCollapsedIn(stateWithNodes(), 'w', 'g'), { futureField: { keep: true } })
+    const operations = [
+      (state) => I.renameNodeIn(state, 'w', 'g', 'Renamed'),
+      (state) => I.setNodeColorIn(state, 'w', 'g', '#5b7cfa'),
+      (state) => I.setGroupSortIn(state, 'w', 'g', 'name'),
+      (state) => I.setGroupSortIn(state, 'w', 'sub1', 'name'),
+      (state) => I.moveSubgroupIn(state, 'w', 'g', 'sub2', 0),
+      (state) => I.removeNodeIn(state, 'w', 'other'),
+      (state) => I.assignToGroup(state, 'w', 's9', 'g'),
+      (state) => I.pruneMoved(state, [{ workspaceId: 'w-other', sessionIds: [] }]),
+    ]
+    for (const operation of operations) {
+      const next = operation(base)
+      assert.equal(I.isCollapsed(next, 'w', 'g'), true, 'свёрнутость потерялась')
+      assert.deepEqual(next.futureField, { keep: true }, 'незнакомое поле состояния потерялось')
+    }
+  })
+
+  it('удаление узла забывает его свёрнутость, не трогая соседей', () => {
+    let state = I.toggleCollapsedIn(stateWithNodes(), 'w', 'g')
+    state = I.toggleCollapsedIn(state, 'w', 'other')
+    state = I.toggleCollapsedIn(state, 'w', 'sub1')
+    state = I.setGroupSortIn(state, 'w', 'g', 'name')
+
+    // Группа уходит вместе с подгруппами — вместе с ними уходят и их ключи.
+    const gone = I.removeNodeIn(state, 'w', 'g')
+    assert.deepEqual(gone.collapsed, { 'w\u0000other': true })
+    assert.deepEqual(gone.sorts, {}, 'порядки удалённых узлов убираются тем же проходом')
+
+    // Одна подгруппа: ключ пропадает только у неё.
+    const afterSub = I.removeNodeIn(state, 'w', 'sub1')
+    assert.deepEqual(afterSub.collapsed, { 'w\u0000g': true, 'w\u0000other': true })
+  })
+
+  it('объединение снимков сводит карты свёрнутости, а не выбирает одну', () => {
+    const groups = [{ id: 'g1', name: 'G1' }, { id: 'g2', name: 'G2' }]
+    const mine = I.normalizeState({ workspaces: { w: { groups } }, collapsed: { 'w\u0000g1': true } })
+    const theirs = I.normalizeState({
+      workspaces: { w: { groups: [{ id: 'g1', name: 'G1' }, { id: 'g2', name: 'G2' }] } },
+      collapsed: { 'w\u0000g2': true },
+    })
+    const merged = I.mergeStates(mine, theirs)
+    assert.deepEqual(merged.collapsed, { 'w\u0000g1': true, 'w\u0000g2': true })
+  })
+
+  it('свёрнутая карточка оставляет шапку и прячет тело (рендер панели)', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const workspaces = {
+      list: {
+        getSnapshot: () => ({ items: [{ workspaceId: 'w1', title: 'Проект', sessionIds: ['s1', 's2'] }] }),
+        subscribe: () => () => {},
+      },
+    }
+    const sessions = {
+      list: {
+        getSnapshot: () => ({
+          byId: { s1: { id: 's1', title: 'Первая сессия' }, s2: { id: 's2', title: 'Вторая сессия' } },
+        }),
+        subscribe: () => () => {},
+      },
+    }
+    const { ctx, registrations } = fakeCtx({ workspaces, sessions })
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+    assert.ok(overlay, 'панель не зарегистрирована')
+
+    let state = I.addGroup(I.emptyState(), 'w1', { id: 'g', name: 'Release', color: null })
+    state = I.addSubgroupIn(state, 'w1', 'g', { id: 'sub', name: 'Backend', color: null })
+    state = I.assignToGroup(state, 'w1', 's1', 'g')
+    state = I.assignToGroup(state, 'w1', 's2', 'sub')
+
+    function render(next) {
+      I.groupsStore.set(next)
+      I.overlayStore.set({ workspaceId: 'w1' })
+      try {
+        return renderToStaticMarkup(React.createElement(overlay.component, {}))
+      } finally {
+        I.overlayStore.set({ workspaceId: null })
+      }
+    }
+
+    try {
+      const open = render(state)
+      assert.match(open, /data-collapsed="false"/)
+      assert.match(open, /class="pod-name"[^>]*aria-expanded="true"/)
+      assert.match(open, /class="pod-caret"/)
+      assert.match(open, /Первая сессия/)
+      assert.match(open, /Вторая сессия/)
+      assert.match(open, /Backend/)
+
+      // Группа свёрнута: остались шапка и счётчик, тела нет — ни своих сессий,
+      // ни карточек подгрупп, ни кнопки «Подгруппа».
+      const shut = render(I.toggleCollapsedIn(state, 'w1', 'g'))
+      assert.match(shut, /data-pod-group=""[^>]*data-collapsed="true"|data-collapsed="true"[^>]*data-pod-group=""/)
+      assert.match(shut, /class="pod-name"[^>]*aria-expanded="false"/)
+      assert.match(shut, /Release/)
+      assert.doesNotMatch(shut, /Первая сессия/)
+      assert.doesNotMatch(shut, /Вторая сессия/)
+      assert.doesNotMatch(shut, /Backend/)
+      assert.doesNotMatch(shut, /pod-subadd/)
+
+      // Свёрнута только подгруппа: сессии группы на месте, сессии подгруппы нет.
+      const subShut = render(I.toggleCollapsedIn(state, 'w1', 'sub'))
+      assert.match(subShut, /Первая сессия/)
+      assert.doesNotMatch(subShut, /Вторая сессия/)
+      assert.match(subShut, /Backend/, 'имя подгруппы остаётся в своей шапке')
+    } finally {
+      I.groupsStore.set(I.emptyState())
+    }
+  })
+
+  it('шеврон — индикатор свёрнутости, имя целиком — цель клика', () => {
+    assert.match(I.CSS, /\.pod-name\{[^}]*cursor:pointer/)
+    assert.match(I.CSS, /\.pod-name-text\{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/)
+    assert.match(I.CSS, /\.pod-caret\{[^}]*transition:transform/)
+    assert.match(I.CSS, /\.pod-name\[aria-expanded="false"\] \.pod-caret\{transform:rotate\(-90deg\)\}/)
+    assert.match(I.CSS, /\.pod-name:focus-visible\{/)
+  })
+
+  it('карточки обоих уровней и избранное сворачиваются одними и теми же воротами', () => {
+    const group = slice('function renderGroup(', 'function renderSubgroup')
+    const sub = slice('function renderSubgroup', 'function renderSubAdd')
+    const favorites = slice('function renderFavorites', 'function renderGroup')
+
+    assert.match(group, /var collapsed = isCollapsed\(state, workspaceId, group\.id\)/)
+    assert.match(group, /'data-collapsed': collapsed \? 'true' : 'false'/)
+    assert.match(group, /collapsed \? null : \(own > 0 \|\| children\.length === 0 \? renderSessions\(group\.id\) : null\)/)
+    assert.match(group, /collapsed \|\| children\.length === 0/)
+    assert.match(group, /collapsed \? null : renderSubAdd\(group\)/)
+
+    assert.match(sub, /var collapsed = isCollapsed\(state, workspaceId, child\.id\)/)
+    assert.match(sub, /'data-collapsed': collapsed \? 'true' : 'false'/)
+    assert.match(sub, /collapsed \? null : renderSessions\(child\.id\)/)
+
+    assert.match(favorites, /renderName\(\{ id: FAV_KEY, name: t\('panel\.favorites'\) \}, false\)/)
+    assert.match(favorites, /collapsed \? null : renderSessions\(FAV_KEY\)/)
+  })
+})
+
 describe('CSS-контракт', () => {
   /** Кусок исходника между двумя маркерами. */
   function slice(from, to) {
