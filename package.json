@@ -58,6 +58,7 @@
     "url": "https://github.com/khanecho/dsh-plugin-podgroups/issues"
   },
   "devDependencies": {
+    "@deepseek-ai/schemastery": "3.18.5",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
