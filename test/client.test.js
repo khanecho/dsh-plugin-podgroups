@@ -104,8 +104,8 @@ describe('нормализация состояния', () => {
       },
     })
     assert.deepEqual(state.workspaces.w1.groups, [
-      { id: 'g1', name: 'Release', color: '#57b26a', children: [] },
-      { id: 'g2', name: 'Group', color: null, children: [] },
+      { id: 'g1', name: 'Release', color: '#57b26a', children: [], chatsAt: 0 },
+      { id: 'g2', name: 'Group', color: null, children: [], chatsAt: 0 },
     ])
     assert.deepEqual(state.workspaces.w1.assignments, { s1: 'g1', s2: 'g2', s4: 'g1' })
     assert.equal(state.workspaces.w2, undefined)
@@ -1282,7 +1282,7 @@ describe('подгруппы внутри группы', () => {
     return SOURCE.slice(start, end)
   }
 
-  /** Воркспейс `w`: группа `g` с подгруппами `sub1`, `sub2`. */
+  /** Воркспейс `w`: группа `g` с подгруппами `sub1`, `sub2` (новые — наверх). */
   function stateWithSubgroups() {
     let state = I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'Release', color: '#57b26a' })
     state = I.addGroup(state, 'w', { id: 'other', name: 'Infra', color: null })
@@ -1290,14 +1290,25 @@ describe('подгруппы внутри группы', () => {
     return I.addSubgroupIn(state, 'w', 'g', { id: 'sub2', name: 'Frontend', color: null })
   }
 
-  it('подгруппа добавляется в конец своей группы, id общий на всю запись', () => {
+  it('подгруппа добавляется наверх своей группы — выше чатов, id общий на всю запись', () => {
     const state = stateWithSubgroups()
     const entry = state.workspaces.w
-    assert.deepEqual(I.childrenOf(entry.groups[0]).map((child) => child.id), ['sub1', 'sub2'])
+    assert.deepEqual(I.childrenOf(entry.groups[0]).map((child) => child.id), ['sub2', 'sub1'])
+    assert.equal(I.chatsAtOf(entry.groups[0]), 2, 'обе подгруппы выше чатов')
     assert.deepEqual(I.childrenOf(entry.groups[1]), [], 'у соседней группы подгрупп нет')
     assert.equal(I.addSubgroupIn(state, 'w', 'nope', { id: 'x', name: 'X', color: null }), state)
     assert.equal(I.addSubgroupIn(state, 'w', 'g', { id: 'sub1', name: 'Dup', color: null }), state)
     assert.equal(I.addSubgroupIn(state, 'w', 'g', { id: 'g', name: 'Clash', color: null }), state)
+  })
+
+  it('chatsAt: старый документ без границы — чаты над подгруппами, мусор и край режутся', () => {
+    assert.equal(I.chatsAtOf({ children: [{ id: 'a' }, { id: 'b' }] }), 0, 'поля нет — прежний вид')
+    assert.equal(I.chatsAtOf({ children: [{ id: 'a' }, { id: 'b' }], chatsAt: 1 }), 1)
+    assert.equal(I.chatsAtOf({ children: [{ id: 'a' }, { id: 'b' }], chatsAt: 99 }), 2, 'не больше числа подгрупп')
+    assert.equal(I.chatsAtOf({ children: [{ id: 'a' }], chatsAt: -3 }), 0)
+    assert.equal(I.chatsAtOf({ children: [{ id: 'a' }], chatsAt: 'x' }), 0)
+    assert.equal(I.chatsAtOf({ children: [{ id: 'a' }], chatsAt: 0.9 }), 0, 'дробное — вниз')
+    assert.equal(I.chatsAtOf(null), 0)
   })
 
   it('нормализация: подгруппы, дубли id, мусор и назначения в подгруппу', () => {
@@ -1310,6 +1321,7 @@ describe('подгруппы внутри группы', () => {
               id: 'g1',
               name: ' Release ',
               color: '#57b26a',
+              chatsAt: 1,
               children: [
                 { id: 's1', name: ' Backend ', color: '#e06666' },
                 { id: 's2', name: '   ', color: 'red' },
@@ -1318,7 +1330,7 @@ describe('подгруппы внутри группы', () => {
                 null,
               ],
             },
-            { id: 'g2', name: 'Infra', children: 'nope' },
+            { id: 'g2', name: 'Infra', children: 'nope', chatsAt: 7 },
           ],
           assignments: { a: 's1', b: 'g1', c: 'gone' },
           favorites: ['a'],
@@ -1333,6 +1345,8 @@ describe('подгруппы внутри группы', () => {
       { id: 's2', name: 'Subgroup', color: null },
     ])
     assert.deepEqual(entry.groups[1].children, [])
+    assert.equal(entry.groups[0].chatsAt, 1, 'граница сохранена и влезла в список')
+    assert.equal(entry.groups[1].chatsAt, 0, 'у группы без подгрупп граница — ноль')
     assert.deepEqual(entry.assignments, { a: 's1', b: 'g1' })
     assert.deepEqual(entry.favorites, [], 'назначение в подгруппу сильнее звезды')
     assert.deepEqual(entry.pinned, { s1: ['a'], g1: ['b'] })
@@ -1361,7 +1375,7 @@ describe('подгруппы внутри группы', () => {
     const painted = I.setNodeColorIn(state, 'w', 'sub1', '#5b7cfa')
     assert.equal(I.findNode(painted.workspaces.w, 'sub1').node.color, '#5b7cfa')
     assert.equal(I.findNode(I.setNodeColorIn(painted, 'w', 'sub1', null).workspaces.w, 'sub1').node.color, null)
-    assert.equal(I.setNodeColorIn(state, 'w', 'sub1', 'red').workspaces.w.groups[0].children[0].color, null)
+    assert.equal(I.findNode(I.setNodeColorIn(state, 'w', 'sub1', 'red').workspaces.w, 'sub1').node.color, null)
     assert.equal(I.renameNodeIn(state, 'w', 'nope', 'X'), state)
     assert.equal(I.setGroupColorIn(state, 'w', 'g', '#4aa8c9').workspaces.w.groups[0].color, '#4aa8c9')
   })
@@ -1388,7 +1402,7 @@ describe('подгруппы внутри группы', () => {
   it('плоский список узлов: группа, её подгруппы, следующая группа', () => {
     const entry = stateWithSubgroups().workspaces.w
     assert.deepEqual(I.flattenNodes(entry, 1).map((row) => [row.node.id, row.depth]), [
-      ['g', 0], ['sub1', 1], ['sub2', 1], ['other', 0],
+      ['g', 0], ['sub2', 1], ['sub1', 1], ['other', 0],
     ])
     assert.deepEqual(I.flattenNodes(entry, 0).map((row) => row.node.id), ['g', 'other'])
     assert.equal(I.findGroup(entry, 'sub1'), null, 'подгруппа — не группа')
@@ -1398,11 +1412,17 @@ describe('подгруппы внутри группы', () => {
 
   it('карточка подгруппы вложена в карточку группы и переставляется своим грipом', () => {
     const group = slice('function renderGroup(', 'var groups = entry.groups')
-    const sub = slice('function renderSubgroup', 'function renderSubAdd')
+    const sub = slice('function renderSubgroup(group, child, index)', 'function renderSubAdd')
 
     assert.match(group, /var children = childrenOf\(group\)/)
-    assert.match(group, /h\('div', \{ className: 'pod-subgroups' \}, children\.map/)
+    assert.match(group, /var chatsAt = chatsAtOf\(group\)/)
+    // Две зоны вокруг блока чатов: до разреза и после него.
+    assert.match(group, /renderSubgroupZone\(group, showChats \? children\.slice\(0, chatsAt\) : children, 0\)/)
+    assert.match(group, /'data-pod-chats': ''/)
+    assert.match(group, /'data-sub-drop': chatsSide === null \? undefined : chatsSide/)
+    assert.match(group, /renderSubgroupZone\(group, children\.slice\(chatsAt\), chatsAt\)/)
     assert.match(group, /renderSubAdd\(group\)/)
+    assert.match(SOURCE, /function renderSubgroupZone\(group, list, offset\)/)
     assert.match(sub, /className: 'pod-group pod-subgroup'/)
     assert.match(sub, /'data-pod-subgroup': ''/)
     assert.doesNotMatch(sub, /data-pod-group/)
@@ -1419,9 +1439,21 @@ describe('подгруппы внутри группы', () => {
     assert.match(sub, /moveSubgroupByKeyboard\(event, group, child, index\)/)
     assert.match(SOURCE, /function beginSubDrag\(event, group, child, index\)/)
     assert.match(SOURCE, /querySelectorAll\('\[data-pod-subgroup\]'\)/)
-    assert.match(SOURCE, /function moveSubgroup\(workspaceId, groupId, childId, toIndex\)/)
-    assert.match(SOURCE, /function moveSubgroupIn\(state, workspaceId, groupId, childId, toIndex\)/)
-    assert.match(SOURCE, /moveSubgroup\(workspaceId, drag\.groupId, drag\.id, drag\.target\)/)
+    assert.match(SOURCE, /function moveSubgroup\(workspaceId, groupId, childId, toIndex, side\)/)
+    assert.match(SOURCE, /function moveSubgroupIn\(state, workspaceId, groupId, childId, toIndex, side\)/)
+    assert.match(SOURCE, /moveSubgroup\(workspaceId, drag\.groupId, drag\.id, drag\.target, drag\.side === 'keep' \? undefined : drag\.side\)/)
+
+    // Блок чатов — своя цель броска: его половина решает сторону.
+    assert.match(SOURCE, /chats instanceof Element \? chats\.getBoundingClientRect\(\) : null/)
+    assert.match(SOURCE, /target = drag\.chatsAt/)
+    assert.match(SOURCE, /setSubChatsSide\(inChats \? side : null\)/)
+    assert.match(SOURCE, /side = moveEvent\.clientY < drag\.chatsRect\.top \+ drag\.chatsRect\.height \/ 2 \? 'above' : 'below'/)
+    assert.match(sub, /subChatsSide === null/)
+
+    // Линия броска на самом блоке чатов: верх — над чатами, низ — под ними.
+    assert.match(I.CSS, /\.pod-chats\{position:relative;display:flex;flex-direction:column;gap:2px;min-width:0\}/)
+    assert.match(I.CSS, /\.pod-chats\[data-sub-drop="above"\]::before\{top:-3px\}/)
+    assert.match(I.CSS, /\.pod-chats\[data-sub-drop="below"\]::after\{bottom:-3px\}/)
 
     // Линия вставки подгрупп — свой атрибут: `data-drop` принадлежит группам.
     assert.match(sub, /attrs\['data-sub-drop'\] = 'before'/)
@@ -1439,20 +1471,114 @@ describe('подгруппы внутри группы', () => {
   })
 
   it('moveSubgroupIn переставляет подгруппы внутри группы, не трогая соседей', () => {
+    // Новые подгруппы идут наверх: `children` = [sub2, sub1], обе над чатами.
     const state = stateWithSubgroups()
-    const moved = I.moveSubgroupIn(state, 'w', 'g', 'sub2', 0)
-    assert.deepEqual(I.childrenOf(moved.workspaces.w.groups[0]).map((node) => node.id), ['sub2', 'sub1'])
+    const moved = I.moveSubgroupIn(state, 'w', 'g', 'sub2', 2)
+    assert.deepEqual(I.childrenOf(moved.workspaces.w.groups[0]).map((node) => node.id), ['sub1', 'sub2'])
+    assert.equal(I.chatsAtOf(moved.workspaces.w.groups[0]), 2, 'обе остались над чатами')
     assert.deepEqual(moved.workspaces.w.groups.map((group) => group.id), ['g', 'other'], 'порядок групп не меняется')
 
     // Обратно — тот же вызов с индексом за концом списка.
-    const back = I.moveSubgroupIn(moved, 'w', 'g', 'sub2', 2)
-    assert.deepEqual(I.childrenOf(back.workspaces.w.groups[0]).map((node) => node.id), ['sub1', 'sub2'])
+    const back = I.moveSubgroupIn(moved, 'w', 'g', 'sub2', 0)
+    assert.deepEqual(I.childrenOf(back.workspaces.w.groups[0]).map((node) => node.id), ['sub2', 'sub1'])
 
     // No-op: бросить на себя, неизвестный узел, чужая группа, чужой воркспейс.
-    assert.equal(I.moveSubgroupIn(state, 'w', 'g', 'sub1', 0), state)
+    assert.equal(I.moveSubgroupIn(state, 'w', 'g', 'sub2', 0), state)
     assert.equal(I.moveSubgroupIn(state, 'w', 'g', 'nope', 1), state)
     assert.equal(I.moveSubgroupIn(state, 'w', 'other', 'sub1', 0), state)
     assert.equal(I.moveSubgroupIn(state, 'nope', 'g', 'sub1', 0), state)
+  })
+
+  it('moveSubgroupIn переносит подгруппу через чаты по стороне броска', () => {
+    // [sub2, sub1], обе над чатами (граница 2).
+    const state = stateWithSubgroups()
+    // Бросок в нижнюю половину блока чатов: подгруппа уезжает под чаты.
+    const below = I.moveSubgroupIn(state, 'w', 'g', 'sub1', 2, 'below')
+    assert.deepEqual(I.childrenOf(below.workspaces.w.groups[0]).map((node) => node.id), ['sub2', 'sub1'])
+    assert.equal(I.chatsAtOf(below.workspaces.w.groups[0]), 1, 'sub1 теперь под чатами')
+
+    // И обратно: бросок в верхнюю половину — снова над чатами.
+    const above = I.moveSubgroupIn(below, 'w', 'g', 'sub1', 0, 'above')
+    assert.deepEqual(I.childrenOf(above.workspaces.w.groups[0]).map((node) => node.id), ['sub1', 'sub2'])
+    assert.equal(I.chatsAtOf(above.workspaces.w.groups[0]), 2)
+
+    // Без стороны подгруппа остаётся в своей половине (граница не скачет).
+    const kept = I.moveSubgroupIn(below, 'w', 'g', 'sub2', 2)
+    assert.deepEqual(I.childrenOf(kept.workspaces.w.groups[0]).map((node) => node.id), ['sub1', 'sub2'])
+    assert.equal(I.chatsAtOf(kept.workspaces.w.groups[0]), 1, 'sub1 осталась под чатами')
+
+    // Неизвестная сторона — то же, что и без неё (никаких «полусторон»).
+    assert.deepEqual(
+      I.childrenOf(I.moveSubgroupIn(below, 'w', 'g', 'sub2', 2, 'sideways').workspaces.w.groups[0]).map((node) => node.id),
+      ['sub1', 'sub2'],
+    )
+  })
+
+  it('удаление подгруппы над чатами сдвигает границу вместе с ней', () => {
+    // [sub2, sub1], обе над чатами: удаление верхней оставляет границу на одной.
+    const state = stateWithSubgroups()
+    const after = I.removeNodeIn(state, 'w', 'sub2')
+    assert.deepEqual(I.childrenOf(after.workspaces.w.groups[0]).map((child) => child.id), ['sub1'])
+    assert.equal(I.chatsAtOf(after.workspaces.w.groups[0]), 1, 'sub1 осталась над чатами')
+
+    // А удаление ПОД чатами границу не трогает.
+    const below = I.moveSubgroupIn(state, 'w', 'g', 'sub1', 2, 'below')
+    const afterBelow = I.removeNodeIn(below, 'w', 'sub1')
+    assert.deepEqual(I.childrenOf(afterBelow.workspaces.w.groups[0]).map((child) => child.id), ['sub2'])
+    assert.equal(I.chatsAtOf(afterBelow.workspaces.w.groups[0]), 1, 'sub2 осталась над чатами')
+  })
+
+  it('в карточке подгруппы стоят по обе стороны блока чатов, а не только под ним', () => {
+    const { renderToStaticMarkup } = ReactDomServer
+    const workspaces = {
+      list: {
+        getSnapshot: () => ({ items: [{ workspaceId: 'w', title: 'Проект', sessionIds: ['s1'] }] }),
+        subscribe: () => () => {},
+      },
+    }
+    const sessions = {
+      list: {
+        getSnapshot: () => ({ byId: { s1: { id: 's1', title: 'Первая сессия' } } }),
+        subscribe: () => () => {},
+      },
+    }
+    const { ctx, registrations } = fakeCtx({ workspaces, sessions })
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+    assert.ok(overlay, 'панель не зарегистрирована')
+
+    let state = stateWithSubgroups()
+    state = I.assignToGroup(state, 'w', 's1', 'g')
+
+    function render(next) {
+      I.groupsStore.set(next)
+      I.overlayStore.set({ workspaceId: 'w' })
+      try {
+        return renderToStaticMarkup(React.createElement(overlay.component, {}))
+      } finally {
+        I.overlayStore.set({ workspaceId: null })
+      }
+    }
+
+    try {
+      // Новые подгруппы — над чатами: обе карточки раньше блока сессий.
+      const top = render(state)
+      const chatsAt = top.indexOf('data-pod-chats')
+      assert.ok(chatsAt > 0, 'блок чатов не отрисован')
+      assert.ok(top.indexOf('Backend') < chatsAt, 'Backend выше чатов')
+      assert.ok(top.indexOf('Frontend') < chatsAt, 'Frontend выше чатов')
+      assert.ok(chatsAt < top.indexOf('Первая сессия'), 'сессия ниже верхних подгрупп')
+
+      // Одна подгруппа уехала под чаты — разрез проходит между карточками.
+      const split = I.moveSubgroupIn(state, 'w', 'g', 'sub1', 2, 'below')
+      const mixed = render(split)
+      const cut = mixed.indexOf('data-pod-chats')
+      assert.ok(mixed.indexOf('Frontend') < cut, 'Frontend остался над чатами')
+      assert.ok(cut < mixed.indexOf('Первая сессия'), 'чаты ниже Frontend')
+      assert.ok(mixed.indexOf('Первая сессия') < mixed.indexOf('Backend'), 'Backend ниже чатов')
+    } finally {
+      I.groupsStore.set(I.emptyState())
+    }
   })
 
   it('подгруппа создаётся из карточки группы: видимая кнопка и форма с именем и цветом', () => {
@@ -1697,13 +1823,15 @@ describe('свёрнутые группы и подгруппы', () => {
 
   it('карточки обоих уровней и избранное сворачиваются одними и теми же воротами', () => {
     const group = slice('function renderGroup(', 'function renderSubgroup')
-    const sub = slice('function renderSubgroup', 'function renderSubAdd')
+    const sub = slice('function renderSubgroup(group, child, index)', 'function renderSubAdd')
     const favorites = slice('function renderFavorites', 'function renderGroup')
 
     assert.match(group, /var collapsed = isCollapsed\(state, workspaceId, group\.id\)/)
     assert.match(group, /'data-collapsed': collapsed \? 'true' : 'false'/)
-    assert.match(group, /collapsed \? null : \(own > 0 \|\| children\.length === 0 \? renderSessions\(group\.id\) : null\)/)
-    assert.match(group, /collapsed \|\| children\.length === 0/)
+    assert.match(group, /collapsed \? null : renderSubgroupZone\(group, showChats \? children\.slice\(0, chatsAt\) : children, 0\)/)
+    assert.match(group, /collapsed \|\| !showChats/)
+    assert.match(group, /'data-pod-chats': ''/)
+    assert.match(group, /collapsed \|\| !showChats \? null : renderSubgroupZone\(group, children\.slice\(chatsAt\), chatsAt\)/)
     assert.match(group, /collapsed \? null : renderSubAdd\(group\)/)
 
     assert.match(sub, /var collapsed = isCollapsed\(state, workspaceId, child\.id\)/)
