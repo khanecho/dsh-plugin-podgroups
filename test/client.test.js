@@ -80,7 +80,8 @@ describe('словари', () => {
     for (const match of SOURCE.matchAll(/(?<![A-Za-z])t\('([a-z][a-zA-Z.]*)'/g)) keys.add(match[1])
     const dictionary = new Set(Object.keys(I.EN))
     for (const key of keys) {
-      if (key === 'create' || key === 'group' || key === 'picker' || key === 'panel' || key === 'session' || key === 'row' || key === 'sort' || key === 'sort.') continue
+      // `sort.`/`time.` — динамические префиксы: `t('sort.' + mode)`, `t('time.' + unit)`.
+      if (key === 'create' || key === 'group' || key === 'picker' || key === 'panel' || key === 'session' || key === 'row' || key === 'sort' || key === 'sort.' || key === 'time' || key === 'time.') continue
       assert.ok(dictionary.has(key), `нет ключа ${key}`)
     }
   })
@@ -1082,7 +1083,7 @@ describe('лист воркспейсов', () => {
     assert.match(handlers, /setSwitchOpen\(!switchOpen\)/)
     assert.match(handlers, /setSwitchOpen\(false\)\s*\n\s*if \(id === workspaceId\) return\s*\n\s*overlayStore\.set\(\{ workspaceId: id \}\)/)
     // Панель перемонтируется по воркспейсу: форма и открытые поля не едут.
-    assert.match(SOURCE, /h\(PodGroupsPanel, \{ key: state\.workspaceId, workspaceId: state\.workspaceId, translate: t \}\)/)
+    assert.match(SOURCE, /h\(PodGroupsPanel, \{[\s\S]*?key: state\.workspaceId,[\s\S]*?workspaceId: state\.workspaceId,[\s\S]*?translate: t,/)
   })
 
   it('лист и настройки закрываются кликом мимо и Esc, не закрывая панель', () => {
@@ -1411,7 +1412,7 @@ describe('подгруппы внутри группы', () => {
   })
 
   it('карточка подгруппы вложена в карточку группы и переставляется своим грipом', () => {
-    const group = slice('function renderGroup(', 'var groups = entry.groups')
+    const group = slice('function renderGroup(', 'var groups = arrangeGroups(')
     const sub = slice('function renderSubgroup(group, child, index)', 'function renderSubAdd')
 
     assert.match(group, /var children = childrenOf\(group\)/)
@@ -1582,7 +1583,7 @@ describe('подгруппы внутри группы', () => {
   })
 
   it('подгруппа создаётся из карточки группы: видимая кнопка и форма с именем и цветом', () => {
-    const add = slice('function renderSubAdd', 'var groups = entry.groups')
+    const add = slice('function renderSubAdd', 'var groups = arrangeGroups(')
     assert.match(add, /className: 'pod-subadd'/)
     assert.match(add, /t\('subgroup\.add'\)/)
     assert.match(add, /startSubCreate\(group\.id\)/)
@@ -1958,7 +1959,7 @@ describe('CSS-контракт', () => {
     assert.match(I.CSS, /\.pod-mark\{[^}]*width:9px/)
 
     // Карточки обоих уровней собираются одними и теми же хелперами.
-    const group = slice('function renderGroup(', 'var groups = entry.groups')
+    const group = slice('function renderGroup(', 'var groups = arrangeGroups(')
     assert.match(group, /renderColorDot\(group, false\)/)
     assert.match(group, /renderActs\(group, false\)/)
     assert.match(group, /renderColorDot\(child, true\)/)
@@ -2344,5 +2345,307 @@ describe('localStorage', () => {
     } finally {
       globalThis.localStorage = original
     }
+  })
+})
+
+describe('порядок групп, статус строки и меню «ещё»', () => {
+  const WORKSPACE = { workspaceId: 'w', title: 'Проект', sessionIds: ['s1', 's2', 's3'] }
+  const HOUR = 60 * 60 * 1000
+
+  function harness(extra = {}) {
+    const workspaces = {
+      list: {
+        getSnapshot: () => ({
+          items: [WORKSPACE],
+          archivedSessionIds: extra.archived === undefined ? [] : extra.archived,
+        }),
+        subscribe: () => () => {},
+      },
+    }
+    const sessions = {
+      list: {
+        getSnapshot: () => ({ byId: extra.byId === undefined ? {} : extra.byId }),
+        subscribe: () => () => {},
+      },
+    }
+    const services = { workspaces, sessions }
+    if (extra.uiWorkspace !== undefined) services.uiWorkspace = extra.uiWorkspace
+    const { ctx, registrations } = fakeCtx(services)
+    bundle.apply(ctx)
+    const overlay = registrations.find((entry) => entry.definition.name === 'shell.overlay')
+    assert.ok(overlay, 'панель не зарегистрирована')
+    return overlay
+  }
+
+  function renderPanel(overlay, state, props = {}) {
+    I.groupsStore.set(state)
+    I.overlayStore.set({ workspaceId: 'w' })
+    try {
+      return ReactDomServer.renderToStaticMarkup(React.createElement(overlay.component, props))
+    } finally {
+      I.overlayStore.set({ workspaceId: null })
+      I.groupsStore.set(I.emptyState())
+    }
+  }
+
+  function stateWith(groups, extra = {}) {
+    return I.normalizeState(Object.assign({
+      v: 1,
+      workspaces: { w: { groups, assignments: extra.assignments === undefined ? {} : extra.assignments } },
+    }, extra.top === undefined ? {} : extra.top))
+  }
+
+  it('шпаргалка режимов: manual по умолчанию, ручной не пишется в состояние', () => {
+    assert.deepEqual(I.GROUP_SORT_MODES, ['manual', 'updated', 'created'])
+    const empty = I.emptyState()
+    assert.deepEqual(empty.groupSorts, {})
+    assert.equal(I.groupSortOf(empty, 'w'), 'manual')
+
+    const sorted = I.setWorkspaceGroupSortIn(empty, 'w', 'created')
+    assert.deepEqual(sorted.groupSorts, { w: 'created' })
+    assert.equal(I.groupSortOf(sorted, 'w'), 'created')
+    assert.deepEqual(I.setWorkspaceGroupSortIn(sorted, 'w', 'manual').groupSorts, {})
+
+    // Мусор и чужой воркспейс не принимаются, повтор ничего не пересобирает.
+    assert.equal(I.setWorkspaceGroupSortIn(empty, 'w', 'name'), empty)
+    assert.equal(I.setWorkspaceGroupSortIn(sorted, 'w', 'created'), sorted)
+  })
+
+  it('карта порядка групп переживает нормализацию и объединение, но не чужой воркспейс', () => {
+    const state = I.normalizeState({
+      workspaces: { w: { groups: [{ id: 'g', name: 'G' }] } },
+      groupSorts: { w: 'updated', gone: 'created', bad: 'name' },
+    })
+    assert.deepEqual(state.groupSorts, { w: 'updated' })
+
+    const merged = I.mergeStates(
+      { workspaces: { w: { groups: [{ id: 'g', name: 'G' }] } }, groupSorts: { w: 'created' } },
+      { workspaces: { w: { groups: [{ id: 'g', name: 'G' }] } }, groupSorts: { w: 'created' } },
+    )
+    assert.equal(I.groupSortOf(merged, 'w'), 'created')
+  })
+
+  it('arrangeGroups: manual — порядок массива, даты — новые сверху, ничьи разводит ручной порядок', () => {
+    const groups = [
+      { id: 'a', name: 'A', createdAt: 100, touchedAt: 100 },
+      { id: 'b', name: 'B', createdAt: 300, touchedAt: 300 },
+      { id: 'c', name: 'C', createdAt: 200, touchedAt: 200 },
+    ]
+    const manual = I.arrangeGroups(groups, 'manual', {}, {}, {})
+    assert.deepEqual(manual.map((group) => group.id), ['a', 'b', 'c'])
+    assert.deepEqual(I.arrangeGroups(groups, 'created', {}, {}, {}).map((group) => group.id), ['b', 'c', 'a'])
+    assert.deepEqual(I.arrangeGroups(groups, 'updated', {}, {}, {}).map((group) => group.id), ['b', 'c', 'a'])
+
+    // Равные метки сохраняют ручной порядок, а не «как лёг массив».
+    const tied = I.arrangeGroups([
+      { id: 'x', name: 'X', createdAt: 100 },
+      { id: 'y', name: 'Y', createdAt: 100 },
+    ], 'created', {}, {}, {})
+    assert.deepEqual(tied.map((group) => group.id), ['x', 'y'])
+  })
+
+  it('активность сессий группы и её подгрупп — это и есть «последнее изменение»', () => {
+    const byId = {
+      s1: { id: 's1', title: 'S1', updatedAt: 5000 },
+      s2: { id: 's2', title: 'S2', updatedAt: 9000 },
+    }
+    const group = { id: 'g', name: 'G', createdAt: 1000, touchedAt: 1000, children: [{ id: 'sub', name: 'Sub', createdAt: 1500 }] }
+    const stamps = I.nodeStamps(group, byId, { s1: 'g', s2: 'sub' }, {})
+    assert.equal(stamps.updated, 9000, 'активность подгруппы двигает группу')
+    assert.equal(stamps.created, 1000)
+
+    // Своих дат нет (старая группа): создание оценивается первой сессией,
+    // а не нулём и не текущим временем.
+    const legacy = I.nodeStamps({ id: 'g2', name: 'Old' }, { s1: byId.s1 }, { s1: 'g2' }, { s1: 400 })
+    assert.equal(legacy.created, 400)
+    assert.equal(legacy.updated, 5000)
+  })
+
+  it('новая группа и новая подгруппа получают даты, а правка карточки двигает «изменение»', () => {
+    const created = I.addGroup(I.emptyState(), 'w', { id: 'g', name: 'G' })
+    const group = created.workspaces.w.groups[0]
+    assert.ok(group.createdAt > 0, 'дата создания записана')
+    assert.equal(group.createdAt, group.touchedAt)
+
+    const withSub = I.addSubgroupIn(created, 'w', 'g', { id: 'sub', name: 'Sub' })
+    const parent = withSub.workspaces.w.groups[0]
+    const child = I.childrenOf(parent)[0]
+    assert.ok(child.createdAt > 0, 'дата создания подгруппы записана')
+    assert.ok(parent.touchedAt >= group.touchedAt, 'родитель помечен изменённым')
+
+    const renamed = I.renameNodeIn(withSub, 'w', 'g', 'Новое имя')
+    assert.ok(renamed.workspaces.w.groups[0].touchedAt >= parent.touchedAt)
+
+    const painted = I.setNodeColorIn(withSub, 'w', 'sub', '#57b26a')
+    assert.ok(I.childrenOf(painted.workspaces.w.groups[0])[0].touchedAt > 0)
+
+    const assigned = I.assignToGroup(withSub, 'w', 's1', 'g')
+    assert.ok(assigned.workspaces.w.groups[0].touchedAt > 0)
+  })
+
+  it('относительное время — те же пороги, что у ядра', () => {
+    const now = 1000 * HOUR
+    assert.equal(I.relativeTime(now - 30 * 1000, now).unit, 'now')
+    assert.deepEqual(I.relativeTime(now - 3 * 60 * 1000, now), { unit: 'minutes', n: 3 })
+    assert.deepEqual(I.relativeTime(now - 5 * HOUR, now), { unit: 'hours', n: 5 })
+    assert.deepEqual(I.relativeTime(now - 8 * 24 * HOUR, now), { unit: 'days', n: 8 })
+    assert.deepEqual(I.relativeTime(now - 60 * 24 * HOUR, now), { unit: 'months', n: 2 })
+    assert.deepEqual(I.relativeTime(now - 800 * 24 * HOUR, now), { unit: 'years', n: 2 })
+    assert.equal(I.timeLabel(now - 3 * 60 * 1000, now, (key, params) => (params === undefined ? key : key + ':' + params.n)), 'time.minutes:3')
+  })
+
+  it('статус строки: ожидание важнее работы, работа важнее «закончила, но не открыта»', () => {
+    const t = (key) => key
+    assert.equal(I.sessionStatusOf(undefined, t).state, 'idle')
+    assert.equal(I.sessionStatusOf({ running: undefined, completed: false }, t).state, 'idle')
+    assert.equal(I.sessionStatusOf({ running: true }, t).state, 'ongoing')
+    assert.equal(I.sessionStatusOf({ completionUnread: true }, t).state, 'done')
+    assert.equal(I.sessionStatusOf({ running: true, completionUnread: true }, t).state, 'ongoing')
+    assert.equal(I.sessionStatusOf({ running: true, pendingInteraction: { kind: 'approval' } }, t).state, 'warning')
+    assert.equal(I.sessionStatusOf({ pendingInteraction: { kind: 'plan-review' } }, t).label, 'status.planReview')
+    assert.equal(I.sessionStatusOf({ pendingInteraction: { kind: 'question' } }, t).label, 'status.waitingAnswer')
+    assert.equal(I.sessionStatusOf({ pendingInteraction: { kind: 'unknown' } }, t).label, 'status.waitingApproval')
+    // У ожидания есть короткая подпись — она замещает счётчик, как в ядре.
+    assert.equal(I.sessionStatusOf({ pendingInteraction: { kind: 'approval' } }, t).compact, 'status.compact.approval')
+    assert.equal(I.sessionStatusOf({ running: true }, t).compact, undefined)
+    assert.equal(I.sessionStatusOf(undefined, t).compact, undefined)
+  })
+
+  it('отказ «идёт работа» — это вопрос, а не ошибка', () => {
+    const busy = Object.assign(new Error('busy'), {
+      name: 'WorkspaceArchiveError',
+      rpcError: { code: 'workspace/session-active', message: 'busy', details: { activity: [{ kind: 'turn' }] } },
+    })
+    assert.deepEqual(I.archiveActivityOf(busy), [{ kind: 'turn' }])
+    assert.equal(I.archiveActivityOf(new Error('busy')), null)
+    assert.equal(I.archiveActivityOf(Object.assign(new Error('x'), { name: 'WorkspaceArchiveError', rpcError: { code: 'other' } })), null)
+  })
+
+  it('панель: селектор порядка групп, грip заблокирован вне manual', () => {
+    const overlay = harness()
+    const manual = renderPanel(overlay, stateWith([
+      { id: 'g1', name: 'Первая группа', createdAt: 10 },
+      { id: 'g2', name: 'Вторая группа', createdAt: 20 },
+    ]))
+    assert.match(manual, /class="pod-gsort"/)
+    assert.match(manual, /<option value="manual"[^>]*selected/)
+    assert.match(manual, /<option value="updated">Last modified<\/option>/)
+    assert.match(manual, /<option value="created">Created<\/option>/)
+    assert.match(manual, /data-locked="false"/)
+    // Ручной порядок — порядок массива.
+    assert.ok(manual.indexOf('Первая группа') < manual.indexOf('Вторая группа'))
+
+    const byCreated = renderPanel(overlay, stateWith([
+      { id: 'g1', name: 'Первая группа', createdAt: 10 },
+      { id: 'g2', name: 'Вторая группа', createdAt: 20 },
+    ], { top: { groupSorts: { w: 'created' } } }))
+    assert.ok(byCreated.indexOf('Вторая группа') < byCreated.indexOf('Первая группа'), 'свежая группа сверху')
+    assert.match(byCreated, /<option value="created"[^>]*selected/)
+    assert.match(byCreated, /data-locked="true"/)
+
+    // Перетаскивание выключено тем же режимом, что и грip.
+    assert.match(SOURCE, /function beginDrag\(event, groupId, index\) \{\n        if \(groupSort !== GROUP_SORT_MODES\[0\]\) return/)
+    assert.match(SOURCE, /function moveByKeyboard\(event, groupId, index\) \{\n        if \(groupSort !== GROUP_SORT_MODES\[0\]\) return/)
+  })
+
+  it('строка группы: точка статуса, счётчик времени, архив и «ещё» из фабрики ядра', () => {
+    const now = Date.now()
+    const overlay = harness({
+      byId: {
+        s1: { id: 's1', title: 'Идущая сессия', updatedAt: now - 3 * 60 * 1000 },
+        s2: { id: 's2', title: 'Завершённая сессия', updatedAt: now - 8 * 24 * HOUR },
+        s3: { id: 's3', title: 'Архивная сессия', updatedAt: now - 60 * 1000 },
+      },
+      archived: ['s3'],
+    })
+    const state = stateWith(
+      [{ id: 'g', name: 'Группа', createdAt: 10 }],
+      { assignments: { s1: 'g', s2: 'g', s3: 'g' } },
+    )
+    const statuses = new Map([
+      ['s1', { running: true }],
+      ['s2', { completionUnread: true }],
+      ['s3', { running: undefined }],
+    ])
+    const html = renderPanel(overlay, state, {
+      useSessionStatus: (selector) => selector(statuses),
+      renderFactorySlot: (name, props) => props === undefined
+        ? null
+        : React.createElement('button', {
+          type: 'button',
+          className: props.className,
+          'aria-label': props.label,
+          'data-factory': name,
+          'data-target': props.target.value.sessionId,
+        }),
+    })
+
+    // Статус: спиннер у идущей, зелёная точка у незакрытой завершённой.
+    assert.match(html, /data-status="ongoing"/)
+    assert.match(html, /pod-state-spin/)
+    assert.match(html, /data-status="done"/)
+    assert.match(html, /aria-label="Completed"/)
+
+    // Счётчик времени — шкала ядра, а не сырая дата.
+    assert.match(html, /class="pod-session-time"[^>]*>3min</)
+    assert.match(html, /class="pod-session-time"[^>]*>8d</)
+
+    // Архив: у живой строки — «архивировать», у архивной — «разархивировать»,
+    // и открывать архивную строка не пытается.
+    assert.match(html, /class="pod-session-arch"[^>]*aria-label="Archive session: Идущая сессия"/)
+    assert.match(html, /data-archived="true"/)
+    assert.match(html, /aria-label="Unarchive session: Архивная сессия"/)
+    assert.match(html, /aria-label="Archived: unarchive to open: Архивная сессия"/)
+
+    // «Ещё» — штатная фабрика контекстного меню на цель session.
+    assert.match(html, /data-factory="contextMenu.button"/)
+    assert.match(html, /data-target="s1"/)
+    assert.match(html, /class="pod-session-more"/)
+    assert.match(SOURCE, /factorySlot\('contextMenu\.button', \{/)
+    assert.match(SOURCE, /target: \{ kind: 'session', value: \{ sessionId: row\.id, displayTitle: row\.title \} \}/)
+  })
+
+  it('ожидание человека замещает счётчик короткой подписью', () => {
+    const now = Date.now()
+    const overlay = harness({ byId: { s1: { id: 's1', title: 'Ждущая сессия', updatedAt: now - 3 * 60 * 1000 } } })
+    const state = stateWith([{ id: 'g', name: 'Группа' }], { assignments: { s1: 'g' } })
+    const html = renderPanel(overlay, state, {
+      useSessionStatus: (selector) => selector(new Map([['s1', { pendingInteraction: { kind: 'plan-review' } }]])),
+    })
+    assert.match(html, /class="pod-session-time" data-compact="true" aria-hidden="true"[^>]*>Plan review</)
+    assert.doesNotMatch(html, />3min</)
+  })
+
+  it('без стандартных пропсов панель работает: ни точки состояния, ни «ещё»', () => {
+    const overlay = harness({ byId: { s1: { id: 's1', title: 'Сессия', updatedAt: Date.now() } } })
+    const state = stateWith([{ id: 'g', name: 'Группа' }], { assignments: { s1: 'g' } })
+    const html = renderPanel(overlay, state)
+    assert.match(html, /Сессия/)
+    assert.match(html, /class="pod-session-arch"/)
+    assert.doesNotMatch(html, /pod-session-more/)
+    assert.doesNotMatch(html, /pod-state-spin/)
+  })
+
+  it('архивация спрашивает согласия только на «идёт работа» и повторяет вызов с stopActivity', () => {
+    assert.match(SOURCE, /nav\.archiveSession\(sessionId\)/)
+    assert.match(SOURCE, /nav\.archiveSession\(sessionId, \{ stopActivity: true \}\)/)
+    assert.match(SOURCE, /setArchiveAsk\(\{/)
+    assert.match(SOURCE, /t\('archive\.ask'\)/)
+    assert.match(SOURCE, /archiveSession\(archiveAsk\.sessionId, true, archiveAsk\.title\)/)
+    assert.match(SOURCE, /function unarchiveSession\(sessionId\)[\s\S]*?nav\.unarchiveSession\(sessionId\)/)
+  })
+
+  it('клик по пункту общего меню не закрывает панель', () => {
+    assert.match(SOURCE, /if \(target\.closest\('\[role="menu"\]'\) !== null\) return/)
+  })
+
+  it('стили новых элементов — только со своим префиксом', () => {
+    for (const rule of ['.pod-state-dot', '.pod-state-spin', '.pod-session-time', '.pod-session-arch', '.pod-session-more', '.pod-gsort', '.pod-ask']) {
+      assert.ok(I.CSS.includes(rule), `нет правила ${rule}`)
+    }
+    assert.match(I.CSS, /@keyframes pod-state-spin\{to\{transform:rotate\(360deg\)\}\}/)
+    assert.match(I.CSS, /\.pod-grip\[data-locked="true"\]\{cursor:default;opacity:\.35\}/)
+    const foreign = I.CSS.match(/\.(pg|dsh|ds|ima)-/g)
+    assert.equal(foreign, null, `чужой префикс в стилях: ${foreign}`)
   })
 })
