@@ -1,269 +1,293 @@
 # `@khanecho/dsh-plugin-podgroups`
 
-Второй сайдбар «групп воркспейса» (podgroups), который открывается **поверх**
-чата, и разделение клика по строке воркспейса на две половины.
+The second "workspace groups" sidebar (podgroups), which opens **over** the
+chat, and the split of the workspace-row click into two halves.
 
-Карта: [AGENTS.md](../AGENTS.md). Исходники:
-[`@khanecho/dsh-plugin-podgroups`](..), краткое описание —
+Map: [AGENTS.md](../AGENTS.md). Sources:
+[`@khanecho/dsh-plugin-podgroups`](..), short description —
 [README](../README.md).
 
 ---
 
-## 1. Зачем и что именно требует заказчик
+## 1. Why, and what exactly the customer asks for
 
-Сейчас клик по строке воркспейса — это только разворачивание/сворачивание
-списка сессий. Нужно:
+Today a click on a workspace row only expands or collapses the session list.
+What is wanted:
 
-- разделить область клика на две половины: **левая** — штатное поведение,
-  **правая** — второй сайдбар;
-- второй сайдбар **не делит место с окном чата**, а рисуется поверх;
-- в нём — лист групп этого воркспейса; сверху кнопка создания группы:
-  название и необязательный цвет; цвет — линия-граница, объединяющая группу и
-  сессии внутри неё;
-- группы перетаскиваются, схватившись за левый угол;
-- в обычном списке у сессии при наведении появляется новая кнопка: она
-  открывает лист групп этого воркспейса с fuzzy-фильтром по имени, отправка —
-  нажатием на имя группы;
-- отправленная сессия **исчезает** из обычного вида воркспейса;
-- порядок в группе выбирается её собственным селектором: по дате изменения,
-  по дате создания или по имени;
-- сессию можно закрепить (pin) — она всегда сверху своего списка;
-- звезда `fav` уносит сессию в отдельную группу «Избранное», которая стоит над
-  всеми группами воркспейса: `Favorites → сессии`, ниже — `группа → сессии`.
-- из podgroups одного воркспейса можно перейти к podgroups другого: клик по
-  названию воркспейса в шапке панели открывает лист воркспейсов, клик по
-  строке листа переключает панель; состояние у каждого воркспейса своё.
-- настройки плагина открываются не только из карточки в Plugins, но и из
-  самой панели: шестерёнка рядом с крестиком раскрывает поповер с теми же
-  настройками — уходить из панели в «Плагины» не нужно.
+- split the click area into two halves: **left** — the stock behaviour,
+  **right** — the second sidebar;
+- the second sidebar does **not share space** with the chat window, it is
+  drawn over it;
+- in it — the group list of this workspace; at the top a create-group button:
+  a name and an optional colour; the colour is a border line joining the group
+  and the sessions inside it;
+- groups are dragged by grabbing their left corner;
+- in the normal list, hovering a session reveals a new button: it opens the
+  group list of this workspace with a fuzzy filter by name, and sending
+  happens by clicking the group name;
+- a sent session **disappears** from the normal workspace view;
+- the order inside a group is chosen by its own selector: by modification
+  date, by creation date or by name;
+- a session can be pinned (pin) — it always sits at the top of its list;
+- the `fav` star moves a session into a separate `Favorites` group that
+  stands above every workspace group: `Favorites → sessions`, below it
+  `group → sessions`.
+- from the podgroups of one workspace you can go to the podgroups of another:
+  a click on the workspace title in the panel header opens a list of
+  workspaces, and a click on a row of that list switches the panel; every
+  workspace has its own state.
+- the plugin settings open not only from the card in Plugins but from the
+  panel itself: the gear next to the close cross expands a popover with the
+  same settings — you do not have to leave the panel for Plugins.
 
-Обновление 2026-11-09 (все правки — по замечаниям заказчика):
+Update 2026-11-09 (every change follows the customer's remarks):
 
-- **подгруппы двигаются.** Раньше у карточки подгруппы не было грipa, и
-  переставлять их было нечем. Теперь у подгруппы свой грip (8×16), и
-  перестановка идёт внутри её группы (`beginSubDrag` → `moveSubgroupIn`);
-- **вход в палитру цвета один.** Кружок в шапке карточки и кнопка-капля в
-  полосе действий открывали одну и ту же палитру — «две кнопки отвечают за
-  одно и то же». Капля `DropletGlyph` удалена вместе с кнопкой; цвет меняет
-  кружок, он же его и показывает. То же у подгрупп.
-- **за грip подгруппы проще взяться.** Видимые точки остались 8×16 (высота
-  заказчика устраивала), но цель захвата шире: невидимый `::before` тянет её
-  на 9px влево и на 9px вправо. Слева это чистое поле карточки (+9), а справа
-  первые 4px — зазор до кружка цвета, дальше накладка уходит **под** кружок:
-  `.pod-group-head .pod-dot` поднят `z-index:1`, поэтому 16px кружка остаются
-  его собственными, и палитра открывается кликом по любому месту кружка.
-- **группы и подгруппы сворачиваются.** Двойной клик по имени начинал
-  переименование — при том, что карандаш в полосе действий делает ровно то же
-  («функция двойного клика по имени была дублирующей»). Двойной клик убран,
-  клик по названию теперь сворачивает и разворачивает карточку; состояние
-  хранится в документе хоста (карта `collapsed`), а не в памяти страницы, и
-  переживает перезагрузку и смену origin. Переименование — только карандаш.
-- **название остаётся выделяемым.** Двойной и тройной клик больше не выделяют
-  слово и абзац (гасятся только второй и следующие `mousedown`), а
-  hold-and-drag по-прежнему выделяет и копирует название — причём протяжка
-  мышью карточку не сворачивает: клик при непустом выделении не считается
-  кликом. `user-select:none` был бы проще, но отнял бы копирование.
+- **subgroups move.** A subgroup card used to have no grip, and there was
+  nothing to reorder them with. Now a subgroup has a grip of its own (8×16),
+  and reordering happens inside its group (`beginSubDrag` → `moveSubgroupIn`);
+- **a single way into the colour palette.** The circle in the card head and
+  the droplet button in the action strip opened the same palette — "two
+  buttons responsible for the same thing". The `DropletGlyph` droplet is gone
+  together with the button; the circle changes the colour and it is also what
+  shows it. The same for subgroups.
+- **the subgroup grip is easier to grab.** The visible dots are still 8×16
+  (the customer liked the height), but the hit target is wider: an invisible
+  `::before` pulls it 9px left and 9px right. On the left that is the empty
+  margin of the card (+9), on the right the first 4px are the gap to the
+  colour circle, and after that the overlay goes **under** the circle:
+  `.pod-group-head .pod-dot` is raised with `z-index:1`, so the 16px circle
+  stays its own, and the palette opens on a click anywhere on the circle.
+- **groups and subgroups collapse.** A double click on the name started
+  renaming — although the pencil in the action strip does exactly the same
+  ("the double-click function on the name was duplicating"). The double click
+  is removed, a click on the title now collapses and expands the card; the
+  state is kept in the host document (the `collapsed` map), not in page
+  memory, and survives a reload and an origin change. Renaming — the pencil
+  only.
+- **the title stays selectable.** Double and triple clicks no longer select a
+  word and a paragraph (only the second and subsequent `mousedown` events are
+  suppressed), while hold-and-drag still selects and copies the title — and a
+  mouse drag does not collapse the card: a click with a non-empty selection
+  is not counted as a click. `user-select:none` would be simpler, but it
+  would take the copying away.
 
-Обновление 2026-12-04 (по замечаниям заказчика):
+Update 2026-12-04 (follows the customer's remarks):
 
-- **у сессии в группе появился счётчик времени.** Его не было, хотя в обычном
-  сайдбаре он есть у каждой строки, — теперь шкала и пороги взяты у ядра один
-  в один (`3min`, `5h`, `8d`), а подпись сама обновляется раз в минуту;
-- **у сессии появился статус.** Точка у строки показывает то же, что у строки
-  ядра: идёт работа (спиннер), ждёт человека (жёлтая: подтверждение, план,
-  вопрос), «закончила, но не открыта» (зелёная); пусто — сессия свободна;
-- **порядок самих групп.** Внутри группы порядок был, а сами карточки можно
-  было двигать только вручную. Селектор в полосе над списком добавляет
-  «Вручную» (по умолчанию), «По изменению» и «По созданию» — как порядок
-  воркспейсов в ядре; в датах грip гаснет, чтобы ручная перестановка и
-  сортировка не спорили;
-- **архив и «ещё» прямо в карточке.** У строки группы не было ни кнопки
-  архива, ни меню действий — приходилось искать ту же сессию в обычном
-  сайдбаре. Теперь архив/разархивация работают оттуда же, а «ещё» открывает
-  **штатное** меню сессии: пункты собирают все плагины (pin, переименование,
-  форк, копирование ID, «открыть в», перенос, архив), и панель при выборе
-  пункта не закрывается.
+- **a session in a group now has a time counter.** It was missing, although
+  the normal sidebar has one on every row — now the scale and the thresholds
+  are taken from the core one-to-one (`3min`, `5h`, `8d`), and the label
+  updates itself once a minute;
+- **the session now has a status.** The dot by the row shows the same as the
+  core row: work in progress (a spinner), waiting for a human (yellow:
+  approval, plan, question), "finished, but not opened" (green); empty — the
+  session is idle;
+- **the order of the groups themselves.** There was an order inside a group,
+  but the cards themselves could only be moved by hand. The selector in the
+  strip above the list adds `Manual` (the default), `Last modified` and
+  `Created` — like the workspace order in the core; in the date modes the
+  grip dims, so that manual reordering and sorting do not argue;
+- **archive and "more" right in the card.** A group row had neither an
+  archive button nor an actions menu — you had to look for the same session
+  in the normal sidebar. Now archive/unarchive work from there too, and
+  `More actions` opens the **stock** session menu: the items are collected by
+  all plugins (pin, rename, fork, copy ID, "open in", move, archive), and the
+  panel does not close when an item is chosen.
 
-Состояние живёт на **хосте** — в документе
-`$DSH_HOME/plugin-data/podgroups/state.json`; в браузере остаётся только кэш.
-Так плагин перестал терять группы при смене origin/браузера (`localStorage`
-привязан к origin), см. §5d. В профиле `web` — `link:`-спека.
+State lives on the **host** — in the document
+`$DSH_HOME/plugin-data/podgroups/state.json`; only a cache is left in the
+browser. That way the plugin stopped losing groups when the origin or the
+browser changed (`localStorage` is bound to an origin), see §5d. In the `web`
+profile — a `link:` spec.
 
-## 2. Три точки опоры в ядре (проверено на 0.2.1-rc.2)
+## 2. Three footholds in the core (verified on 0.2.1-rc.2)
 
-| что | как опираемся |
+| what | what we lean on |
 |---|---|
-| строка воркспейса | `[data-row-key="workspace:<workspaceId>"]`, `role="treeitem"` внутри `[role="tree"]`; `workspace:<id>` — id реального воркспейса, у служебной корзины Ungrouped ключ `workspace:` (пустой), для неё правая половина ничего не делает |
-| полоса кнопок строки сессии | запись списочного слота `sidebar.workspaces.session.row.action` (там же Archive 100 и Pin 200; наша — 250) |
-| «поверх всего» | запись `shell.overlay` — кадровый слой `position:absolute; inset:0` над всеми колонками; сам слой click-through, записи возвращают себе pointer-events |
+| workspace row | `[data-row-key="workspace:<workspaceId>"]`, `role="treeitem"` inside `[role="tree"]`; `workspace:<id>` is the id of a real workspace, the service Ungrouped bucket has the key `workspace:` (empty), and for it the right half does nothing |
+| the button strip of a session row | an entry of the list slot `sidebar.workspaces.session.row.action` (Archive 100 and Pin 200 live there too; ours — 250) |
+| "above everything" | the `shell.overlay` entry — a frame layer `position:absolute; inset:0` above all columns; the layer itself is click-through, entries give themselves pointer-events back |
 
-Данные читаются сервисами: `workspaces.list` (`items[].sessionIds`, `title`,
-`path`) и `sessions.list` (`byId[].title`, `blank`, `updatedAt`). Навигация —
-`ctx.get('uiWorkspace').openSession(sessionId)` (так же открывает чат
-`hidden-agent`).
+Data is read through services: `workspaces.list` (`items[].sessionIds`,
+`title`, `path`) and `sessions.list` (`byId[].title`, `blank`, `updatedAt`).
+Navigation — `ctx.get('uiWorkspace').openSession(sessionId)` (that is how
+`hidden-agent` opens a chat as well).
 
-## 3. Разделение клика: capture на `document`
+## 3. Splitting the click: capture on `document`
 
-Строка воркспейса — обычный `div` с React `onClick` (разворачивание). Свой
-обработчик ставится на `document` в **capture**-фазе: он вызывается раньше
-корневого делегирования React, поэтому `preventDefault()` + `stopPropagation()`
-не дают клику правой половины дойти до ядра.
+A workspace row is an ordinary `div` with a React `onClick` (expanding). Our
+handler is installed on `document` in the **capture** phase: it is called
+before React's root delegation, so `preventDefault()` + `stopPropagation()`
+keep a right-half click from reaching the core.
 
-Правила, без которых это ломало бы штатный интерфейс:
+The rules without which this would break the stock interface:
 
-- клики по `button`, `a`, `input`, `textarea`, `select`, `[role="menu"]`,
-  `[role="menuitem"]` и по нашему интерфейсу `[data-pod-ui]` **не**
-  перехватываются: иначе перестали бы работать меню воркспейса и кнопка
-  «новая сессия» (они как раз справа);
-- половина считается по `getBoundingClientRect()` строки: `clientX <= left +
-  width/2` — левая, всё правее — правая;
-- пустой ключ Ungrouped игнорируется: у корзины нет своих групп.
+- clicks on `button`, `a`, `input`, `textarea`, `select`, `[role="menu"]`,
+  `[role="menuitem"]` and on our own UI `[data-pod-ui]` are **not**
+  intercepted: otherwise the workspace menu and the "new session" button
+  would stop working (they sit on the right);
+- the half is computed from `getBoundingClientRect()` of the row:
+  `clientX <= left + width/2` — left, anything further right — right;
+- the empty Ungrouped key is ignored: the bucket has no groups of its own.
 
-Подсказка о разделении — псевдоэлемент `::after` с пунктирной линией по
-центру строки: `pointer-events:none`, появляется только при наведении на
-строку. Он ничего не перекрывает и не участвует в клике.
+A hint about the split — an `::after` pseudo-element with a dashed line down
+the middle of the row: `pointer-events:none`, it appears only while the row is
+hovered. It covers nothing and takes no part in the click.
 
-## 4. Второй сайдбар: геометрия
+## 4. The second sidebar: geometry
 
-Панель — `position:absolute; top:0; bottom:0` внутри `shell.overlay`, `left`
-равен правому краю первого сайдбара: он измеряется по
-`document.querySelector('[class*="sidebarCol"]')` (суффикс класса стабилен,
-префикс хеширован) и обновляется `ResizeObserver` — иначе при анимации
-сворачивания панель «отклеивалась» бы. Ширина — 336px, `max-width:42vw`.
+The panel is `position:absolute; top:0; bottom:0` inside `shell.overlay`, its
+`left` equal to the right edge of the first sidebar: it is measured through
+`document.querySelector('[class*="sidebarCol"]')` (the class suffix is stable,
+the prefix is hashed) and updated by a `ResizeObserver` — otherwise the panel
+would "come unstuck" during the collapse animation. Width — 336px,
+`max-width:42vw`.
 
-Центральная колонка не меняет геометрию: на живом замере при открытой панели
-`centerCol` по-прежнему `x=280, width=1425` — панель просто лежит сверху.
+The centre column does not change geometry: on a live measurement with the
+panel open `centerCol` is still `x=280, width=1425` — the panel simply lies on
+top.
 
-Закрытие: повторный клик по правой половине той же строки (toggle), крестик,
-`Esc` и клик вне панели. Клик по **строке воркспейса** на `pointerdown` панель
-не закрывает — решение принимает перехват клика (иначе toggle закрывал и тут
-же открывал панель на одном и том же клике).
+Closing: a repeated click on the right half of the same row (toggle), the
+close cross, `Esc` and a click outside the panel. A click on a **workspace
+row** on `pointerdown` does not close the panel — the click interception
+decides (otherwise the toggle would close and immediately reopen the panel on
+one and the same click).
 
-## 4a. Лист воркспейсов в шапке
+## 4a. The workspace list in the header
 
-Панель показывает podgroups **одного** воркспейса. Раньше шапка была подписью
-(`.pod-head-title`, 14px/600), и перейти из неё в другой воркспейс было нельзя:
-только закрыть панель и открыть чужую строку в сайдбаре.
+The panel shows the podgroups of **one** workspace. The header used to be a
+caption (`.pod-head-title`, 14px/600), and there was no way from it to another
+workspace: only to close the panel and open someone else's row in the sidebar.
 
-Теперь название воркспейса — кнопка `.pod-ws-switch` с шевроном:
+Now the workspace title is a `.pod-ws-switch` button with a chevron:
 `aria-haspopup="listbox"`, `aria-expanded="false|true"`, `title` —
-«Переключить воркспейс». Своего `aria-label` у кнопки нет намеренно: доступное
-имя остаётся названием воркспейса, а роль кнопки диктор и так объявляет.
+`Switch workspace`. The button deliberately has no `aria-label` of its own: the
+accessible name stays the workspace title, and the role of a button is
+announced anyway.
 
-Лист — отдельный компонент `WorkspaceSwitchList` (чистая разметка, состояние
-живёт в панели):
+The list is a separate `WorkspaceSwitchList` component (pure markup, the state
+lives in the panel):
 
-- `role="listbox"` с подписью «Воркспейсы» и строкой-заголовком; строка листа —
-  `button role="option"`, у открытого `aria-selected="true"` и
+- `role="listbox"` with the label `Workspaces` and a header row; a list row is
+  a `button role="option"`, the open one has `aria-selected="true"` and
   `aria-current="true"`;
-- слева слот галочки 10×10 (`pod-ws-check`): у открытого в нём глиф, у
-  остальных пусто — слот есть у всех, поэтому имена не съезжают;
-- справа `pod-ws-count` — число групп в podgroups этого воркспейса
-  (`font-variant-numeric: tabular-nums`), по нему видно, где что заведено, не
-  открывая панель;
-- имя берётся из снимка: `title`, `default-workspace` → «Воркспейс по
-  умолчанию»; строки идут в порядке сайдбара, то есть `workspaceItems`
-  как есть.
+- on the left a 10×10 check slot (`pod-ws-check`): the open row has a glyph in
+  it, the others are empty — every row has the slot, so the names do not
+  shift;
+- on the right `pod-ws-count` — the number of groups in the podgroups of that
+  workspace (`font-variant-numeric: tabular-nums`); it shows where what is set
+  up without opening the panel;
+- the name comes from the snapshot: `title`, `default-workspace` →
+  `Default workspace`; the rows go in sidebar order, that is `workspaceItems`
+  as is.
 
-Данные листа считает чистая `workspaceChoices(snapshot, state, workspaceId, t)`
-→ `[{id, title, groups, current}]`. Источник — **живой** `workspaces.list`, а не
-ключи `state.workspaces`: запись удалённого воркспейса может ещё лежать в
-`localStorage`, но строка в листе вела бы в панель с «Этого воркспейса больше
-нет». У воркспейса без записи в состоянии `groups` равно нулю, а не `undefined`.
+The list data is computed by the pure
+`workspaceChoices(snapshot, state, workspaceId, t)` →
+`[{id, title, groups, current}]`. The source is the **live**
+`workspaces.list`, not the keys of `state.workspaces`: an entry of a deleted
+workspace may still lie in `localStorage`, but a row in the list would lead to
+a panel with "This workspace no longer exists." For a workspace without an
+entry in the state `groups` is zero, not `undefined`.
 
-Переключение — `overlayStore.set({ workspaceId: id })`, то есть меняется только
-id открытой панели: группы, избранное, закрепления и заметки у каждого
-воркспейса лежат в своей записи `state.workspaces[<workspaceId>]`. Клик по
-**текущей** строке только закрывает лист — переключения нет.
+Switching — `overlayStore.set({ workspaceId: id })`, that is only the id of
+the open panel changes: the groups, favorites, pins and notes of each
+workspace live in its own entry `state.workspaces[<workspaceId>]`. A click on
+the **current** row only closes the list — no switch.
 
-`OverlayEntry` передаёт панели `key: state.workspaceId`, поэтому при
-переключении компонент монтируется заново: открытая форма группы, поле
-переименования и поле заметки не переезжают в чужой воркспейс. (Тот же приём
-страхует от совпадения id, если оно когда-нибудь случится.)
+`OverlayEntry` gives the panel `key: state.workspaceId`, so on a switch the
+component mounts anew: an open group form, the rename field and the note field
+do not travel into someone else's workspace. (The same trick guards against an
+id collision, should one ever happen.)
 
-Закрытие листа:
+Closing the list:
 
-- клик мимо листа (но внутри панели) — `pointerdown` на `document`, граница —
-  `switchWrapRef` (обёртка `.pod-ws-wrap` вокруг кнопки и листа);
-- `Esc` — в **capture**-фазе с `stopPropagation`. `useEscapeToClose` слушает
-  bubble на `document`; без остановки первый же Esc закрывал бы всю панель
-  вместо листа;
-- повторный клик по названию — `toggleSwitch`.
+- a click past the list (but inside the panel) — `pointerdown` on `document`,
+  the boundary is `switchWrapRef` (the `.pod-ws-wrap` wrapper around the
+  button and the list);
+- `Esc` — in the **capture** phase with `stopPropagation`. `useEscapeToClose`
+  listens on bubble on `document`; without the stop the first `Esc` would
+  close the whole panel instead of the list;
+- a repeated click on the title — `toggleSwitch`.
 
-`useOutsideToClose` листу не мешает: он игнорирует всё внутри `[data-pod-ui]`,
-а лист помечен этим атрибутом.
+`useOutsideToClose` does not get in the list's way: it ignores everything
+inside `[data-pod-ui]`, and the list is marked with that attribute.
 
-Геометрия: лист — `position:absolute; top:calc(100% + 5px); left:0; right:0`
-внутри `.pod-ws-wrap{position:relative}`, ширина — по шапке. Портал (как у
-поповера «в группу») не нужен: панель сама оверлей, лист не может вылезти за
-окно, а `max-height:min(320px,50vh)` держит его в пределах экрана. Чтобы лист
-лежал поверх `.pod-list`, у `.pod-head` появились `position:relative` и
-`z-index:2`.
+Geometry: the list is `position:absolute; top:calc(100% + 5px); left:0;
+right:0` inside `.pod-ws-wrap{position:relative}`, its width — the header's. A
+portal (like the one of the "to group" popover) is not needed: the panel is an
+overlay itself, the list cannot get outside the window, and
+`max-height:min(320px,50vh)` keeps it within the screen. For the list to lie
+above `.pod-list`, `.pod-head` gained `position:relative` and `z-index:2`.
 
-Если в системе **один** воркспейс, кнопки нет: название остаётся подписью.
-Переключаться некуда, а лист из одной строки — ложная интерактивность.
+If the system has **one** workspace, there is no button: the title stays a
+caption. There is nowhere to switch to, and a one-row list is false
+interactivity.
 
-## 4b. Шестерёнка в шапке: настройки без ухода из панели
+## 4b. The gear in the header: settings without leaving the panel
 
-Единственная настройка плагина — непрозрачность панели — жила только в карточке
-`plugins.row.config` (Plugins → `podgroups` → Configure). Из панели туда было
-два шага: закрыть её, перейти в Plugins, найти строку. Теперь в шапке панели,
-слева от крестика, стоит шестерёнка `.pod-iconbtn`:
-`aria-haspopup="dialog"`, `aria-expanded="false|true"`, `title` и `aria-label` —
-«Настройки панели», глиф — свой `GearGlyph` (16×16, зубчатый контур с
-отверстием; иконки `ui-primitives` не берём: ядро переименовывает размерные
-варианты, и `undefined` в позиции элемента роняет всю запись слота).
+The only setting of the plugin — the panel opacity — lived only in the
+`plugins.row.config` card (Plugins → `podgroups` → Configure). From the panel
+that took two steps: close it, go to Plugins, find the row. Now in the panel
+header, to the left of the close cross, there is a `.pod-iconbtn` gear:
+`aria-haspopup="dialog"`, `aria-expanded="false|true"`, `title` and
+`aria-label` — `Panel settings`, the glyph — its own `GearGlyph` (16×16, a
+toothed outline with a hole; we do not take `ui-primitives` icons: the core
+renames the size variants, and an `undefined` in an element position drops the
+whole slot entry).
 
-**Один экран, два входа.** Поповер (`PanelSettingsMenu`) не повторяет
-настройки, а рендерит тот же компонент `SettingsPage`, что отдаёт карточка
-плагина: оболочка разная (у карточки её рисует менеджер плагинов, здесь —
-заголовок и рамка попапа), содержимое одно. Поэтому ползунок, подсказка,
-кнопка «Сбросить» и диапазон не могут разъехаться между входами.
+**One screen, two entries.** The popover (`PanelSettingsMenu`) does not repeat
+the settings, it renders the same `SettingsPage` component that the plugin card
+returns: the shell is different (the card's is drawn by the plugin manager,
+here — the title and frame of the popup), the content is one. That is why the
+slider, the hint, the `Reset` button and the range cannot drift apart between
+the entries.
 
-Почему не «открыть настоящую страницу плагина»: менеджер плагинов отдаёт
-кросс-плагинный сервис `pluginNavigation.openBundle(pkgName)`, но он ведёт на
-страницу **пакета**, где у строки нужно ещё нажать Configure — то есть тот же
-путь в два шага, только с другим началом. Сервис опционален, панель — оверлей,
-и уход в другую панель её закрывает. Поэтому дешевле и честнее второй вход к
-тому же компоненту.
+Why not "open the real plugin page": the plugin manager exposes the
+cross-plugin service `pluginNavigation.openBundle(pkgName)`, but it leads to
+the page of the **package**, where you still have to press Configure on the
+row — that is the same two-step path, only starting elsewhere. The service is
+optional, the panel is an overlay, and leaving for another panel closes it.
+Therefore a second entry to the same component is cheaper and more honest.
 
-Лист воркспейсов (§4a) и настройки — соседи в одной шапке: открытым бывает
-только один, `toggleSwitch` закрывает настройки, `toggleSettings` — лист.
+The workspace list (§4a) and the settings are neighbours in one header: only
+one is open at a time, `toggleSwitch` closes the settings, `toggleSettings`
+closes the list.
 
-Закрытие — общий хук `useSheetDismiss(wrapRef, open, setOpen)` (им же живёт и
-лист воркспейсов): `pointerdown` и `keydown` на `document` в **capture**-фазе,
-выход по `wrapRef.current.contains(target)`, `Escape` гасится
-`stopPropagation`. `useEscapeToClose` слушает bubble — без остановки первый Esc
-закрывал бы всю панель вместо поповера. Проверено вживую: Esc закрыл только
-поповер, панель осталась.
+Closing — the shared hook `useSheetDismiss(wrapRef, open, setOpen)` (the
+workspace list lives by it too): `pointerdown` and `keydown` on `document` in
+the **capture** phase, exit through `wrapRef.current.contains(target)`,
+`Escape` is suppressed with `stopPropagation`. `useEscapeToClose` listens on
+bubble — without the stop the first `Esc` would close the whole panel instead
+of the popover. Verified live: `Esc` closed only the popover, the panel
+stayed.
 
-Геометрия: `.pod-set-wrap{position:relative}` вокруг кнопки и самого поповера
-внутри `.pod-head-actions`; `.pod-set-pop{position:absolute; top:calc(100% +
-5px); right:0; width:272px; z-index:8}` — правый край поповера совпадает с
-правым краем шестерёнки, целиком он остаётся внутри панели (336px), портал не
-нужен. Фон — токен меню `--dsw-specific-menu` (`rgba(15,20,21,.95)`, как у листа
-воркспейсов), тень как у меню. Ширина 272px: ползунок, подпись «Непрозрачность
-сайдбара» и число в одну строку не влезают, поэтому в поповере
-`.pod-set-row{flex-wrap:wrap}`, ползунок уезжает на свою строку
-(`order:3; width:100%`), число прижимается вправо (`margin-left:auto`). Те же
-правила `SettingsPage` в карточке не трогают — они под селектором
-`.pod-set-pop`.
+Geometry: `.pod-set-wrap{position:relative}` around the button and the popover
+itself inside `.pod-head-actions`;
+`.pod-set-pop{position:absolute; top:calc(100% + 5px); right:0; width:272px;
+z-index:8}` — the right edge of the popover matches the right edge of the
+gear, and the whole of it stays inside the panel (336px), so no portal is
+needed. The background — the menu token `--dsw-specific-menu`
+(`rgba(15,20,21,.95)`, like the workspace list), the shadow as of a menu.
+Width 272px: the slider, the `Sidebar opacity` label and the number do not fit
+on one line, so in the popover `.pod-set-row{flex-wrap:wrap}`, the slider
+moves to a line of its own (`order:3; width:100%`), and the number is pushed
+right (`margin-left:auto`). The same `SettingsPage` rules in the card are not
+touched — they are under the `.pod-set-pop` selector.
 
-`data-pod-ui` на поповере обязателен: без него `useOutsideToClose` закрыл бы
-всю панель на первом же клике внутри настроек.
+`data-pod-ui` on the popover is mandatory: without it `useOutsideToClose`
+would close the whole panel on the very first click inside the settings.
 
-## 5. Группы: данные и вид
+## 5. Groups: data and look
 
 ```json
 {
   "v": 1,
   "workspaces": {
     "<workspaceId>": {
-      "groups": [{ "id": "pg-…", "name": "Релиз", "color": "#57b26a", "createdAt": 1750000000000, "touchedAt": 1750000000000 }],
+      "groups": [{ "id": "pg-…", "name": "Release", "color": "#57b26a", "createdAt": 1750000000000, "touchedAt": 1750000000000 }],
       "assignments": { "<sessionId>": "pg-…" },
       "favorites": ["<sessionId>"],
       "pinned": { "pg-…": ["<sessionId>"], "favorites": ["<sessionId>"] },
-      "notes": { "<sessionId>": "текст заметки" }
+      "notes": { "<sessionId>": "note text" }
     }
   },
   "settings": { "sidebarOpacity": 1 },
@@ -274,1067 +298,1151 @@ id открытой панели: группы, избранное, закреп
 }
 ```
 
-- `groups` — массив; порядок массива и есть порядок карточек (перетаскивание
-  меняет его), отдельного `order` нет намеренно: одна правда, нечего
-  рассинхронизировать.
-- `children` — подгруппы группы, массив той же формы (`id`, `name`, `color`).
-  Вложенность ровно один уровень: у подгруппы своего `children` нет, панель её
-  не рендерит и состояние его не читает. Порядок подгрупп — тоже порядок
-  массива: перестановка у них своя (грip в шапке подгруппы, `moveSubgroupIn`),
-  но только ВНУТРИ родителя — `groupId` у неё обязательный аргумент, а не
-  поиск по всем группам.
-- `color` — `#rrggbb` или `null` («без цвета» — линия не рисуется). Цвет свой
-  у группы и у каждой подгруппы: подгруппа не наследует цвет родителя, иначе
-  её линию не отличить от линии группы.
-- `createdAt`/`touchedAt` — необязательные даты узла (`epoch ms`): когда группу
-  создали и когда последний раз меняли саму карточку (имя, цвет, членство).
-  Пишутся только положительными — у групп, заведённых до появления полей, их
-  нет, и порядок «по созданию»/«изменению» оценивает даты по сессиям узла (см.
-  §5e). Нули не пишутся: пустой ключ в документе — шум.
-- `assignments` — сессия → **узел**: id группы или id подгруппы; одна сессия
-  живёт не более чем в одном узле. Пространство id общее на всю запись, так
-  что id подгруппы не может совпасть ни с одной группой (нормализация такие
-  дубли выбрасывает).
-- При чтении состояние **нормализуется**: битые группы, дубли id, цвета не по
-  формату и ссылки на удалённые группы отбрасываются, поэтому старый ключ
-  после смены схемы не роняет панель.
-- `pruneMoved`: если сессия уехала в другой воркспейс, её назначение снимается
-  при первом же обновлении `workspaces.list` — иначе она осталась бы
-  невидимой навсегда: группы живут в старом воркспейсе, а строка спрятана.
-  Вместе с назначением снимаются её закрепления и звезда избранного.
-- `favorites` — список избранных сессий воркспейса. Это **отдельное место**, а
-  не флаг: сессия живёт либо в избранном, либо в группе, либо в обычном
-  списке. Обе операции зачищают встречное (`setFavoriteIn` снимает
-  `assignments`, `assignToGroup` убирает из `favorites`), а нормализация
-  отбрасывает сессию, оказавшуюся в двух местах сразу.
-- `pinned` — карта «ключ → id сессий», ключ это id узла (группы или
-  подгруппы) или `favorites`. Pin привязан к узлу: `assignToGroup`/
-  `setFavoriteIn` снимают id из всех списков, удаление узла (`removeNodeIn`)
-  уносит его ключ целиком — у группы вместе с ключами её подгрупп. Иначе сессия,
-  перенесённая в другую группу, осталась бы висеть сверху чужого списка.
-- `notes` — заметки сессий: `sessionId → текст`. Ключ — сессия, а не узел:
-  заметка принадлежит сессии, поэтому переживает переименование группы, смену
-  её цвета, перестановку и перенос сессии в другую группу. Текст хранится без
-  крайних пробелов, пустой — значит заметки нет; внутренние переводы строк
-  сохраняются. Живой считается только заметка **назначенной** сессии:
-  нормализация выбрасывает записи для сессий вне групп, а `clearAssignment`,
-  `setFavoriteIn` (звезда снимает назначение) и `removeNodeIn` вычищают их
-  вместе с назначением — иначе в хранилище копился бы текст, который негде
-  показать и нечем удалить.
-- `groupSorts` — порядок САМИХ карточек по воркспейсу: `manual` (по умолчанию,
-  ключа нет), `updated`, `created`. Отдельная карта, а не поле записи
-  воркспейса: запись пересобирают все операции, и поле в ней терялось бы так же,
-  как терялись заметки и свёрнутость. Запись чужого (удалённого) воркспейса
-  отбрасывается нормализацией — у неё нет адресата.
-- `sorts` — порядок каждого узла (группы, подгруппы, избранного) отдельной
-  картой, ключ `<workspaceId>\u0000<nodeId>`. Карта живёт в состоянии целиком, а не в
-  записи воркспейса: запись пересобирают все операции, и поле в ней терялось
-  бы при первом же переименовании. Значения — `updated` (по умолчанию),
-  `created`, `name`; мусор и ссылки на неизвестные группы нормализация
-  отбрасывает. Порядок — свойство **узла**: переключение в одной группе не
-  перетасовывает остальные, а подгруппа держит свой независимо от родителя.
-- `seen` — реестр «когда сессия впервые появилась в списке»: единственный
-  источник даты создания (см. §8, грабли 10). Пишутся только сессии, которые
-  появились при открытой странице; для старых оценкой остаётся `updatedAt`.
-- `collapsed` — какие узлы (группы, подгруппы и избранное) свёрнуты, ключ тот
-  же `<workspaceId>\u0000<nodeId>`, значение — `true` (развёрнутый узел ключа не
-  имеет; `false` и мусор нормализация отбрасывает). Карта верхнего уровня, а не
-  флаг в узле, по той же причине, что `sorts` (грабли 13): узел пересобирают
-  нормализация и объединение снимков (`mergeNodes`), и флаг терялся бы при
-  каждом слиянии вкладок. Свёрнутость может не существовать вовсе — панель
-  читает её как «развёрнуто» (`isCollapsed`), так что старый документ
-  открывается без миграции. Удаление узла убирает его ключ вместе с ключом
-  `sorts` (`withoutNodeKeys`), объединение снимков сводит карты
-  (`mergeMaps`: свой выбор важнее, чужой ключ добавляется) — иначе после
-  перезагрузки один браузер сворачивал бы узел, а другой нет. Цена та же, что у
-  правила «ничего не терять»: карточка, развёрнутая в одной вкладке, может
-  снова оказаться свёрнутой, если другая вкладка всё ещё держит её ключ.
+- `groups` — an array; the order of the array is the order of the cards
+  (dragging changes it), and there is deliberately no separate `order`: one
+  truth, nothing to desynchronise.
+- `children` — the subgroups of a group, an array of the same shape (`id`,
+  `name`, `color`). Nesting is exactly one level: a subgroup has no `children`
+  of its own, the panel does not render them and the state does not read them.
+  The order of subgroups is the array order too: their reordering is their own
+  (a grip in the subgroup head, `moveSubgroupIn`), but only INSIDE the parent
+  — `groupId` is a mandatory argument for it, not a search across all groups.
+- `color` — `#rrggbb` or `null` ("no colour" — no line is drawn). The colour
+  is per group and per subgroup: a subgroup does not inherit the colour of its
+  parent, otherwise its line could not be told from the line of the group.
+- `createdAt`/`touchedAt` — optional node dates (`epoch ms`): when the group
+  was created and when the card itself was last changed (name, colour,
+  membership). They are written only when positive — groups set up before the
+  fields existed have none, and the "by creation"/"by change" order estimates
+  the dates from the sessions of the node (see §5e). Zeros are not written: an
+  empty key in the document is noise.
+- `assignments` — session → **node**: a group id or a subgroup id; a session
+  lives in no more than one node. The id space is shared across the whole
+  entry, so a subgroup id cannot match any group (normalisation drops such
+  duplicates).
+- On read the state is **normalised**: broken groups, duplicate ids, colours
+  out of format and references to deleted groups are dropped, so an old key
+  after a schema change does not break the panel.
+- `pruneMoved`: if a session has moved to another workspace, its assignment is
+  removed on the first refresh of `workspaces.list` — otherwise it would stay
+  invisible forever: the groups live in the old workspace, and the row is
+  hidden. Together with the assignment its pins and its favorite star are
+  removed.
+- `favorites` — the list of favorite sessions of the workspace. This is a
+  **separate place**, not a flag: a session lives either in favorites, or in a
+  group, or in the normal list. Both operations clear the opposite one
+  (`setFavoriteIn` removes `assignments`, `assignToGroup` removes from
+  `favorites`), and normalisation drops a session that ended up in two places
+  at once.
+- `pinned` — a "key → session ids" map, where the key is a node id (a group or
+  a subgroup) or `favorites`. A pin belongs to a node: `assignToGroup`/
+  `setFavoriteIn` remove the id from all lists, deleting a node
+  (`removeNodeIn`) takes its key away entirely — for a group together with the
+  keys of its subgroups. Otherwise a session moved to another group would stay
+  hanging at the top of someone else's list.
+- `notes` — session notes: `sessionId → text`. The key is the session, not the
+  node: a note belongs to the session, so it survives a group rename, a change
+  of its colour, a reorder and a move of the session to another group. The
+  text is stored without leading and trailing spaces, empty means no note;
+  internal line breaks are kept. Only a note of an **assigned** session counts
+  as live: normalisation drops records for sessions outside groups, and
+  `clearAssignment`, `setFavoriteIn` (the star removes the assignment) and
+  `removeNodeIn` clean them up together with the assignment — otherwise the
+  store would accumulate text that has nowhere to be shown and no way to be
+  deleted.
+- `groupSorts` — the order of the cards THEMSELVES per workspace: `manual`
+  (the default, no key), `updated`, `created`. A separate map rather than a
+  field of the workspace entry: the entry is rebuilt by every operation, and a
+  field in it would get lost the same way notes and collapsedness got lost. An
+  entry of someone else's (deleted) workspace is dropped by normalisation — it
+  has no addressee.
+- `sorts` — the order of each node (a group, a subgroup, favorites) in a
+  separate map, the key `<workspaceId>\u0000<nodeId>`. The map lives in the state
+  as a whole, not in the workspace entry: the entry is rebuilt by every
+  operation, and a field in it would get lost at the very first rename.
+  Values — `updated` (the default), `created`, `name`; garbage and references
+  to unknown groups are dropped by normalisation. The order is a property of
+  the **node**: switching it in one group does not reshuffle the others, and a
+  subgroup keeps its own independently of the parent.
+- `seen` — a register of "when the session first appeared in the list": the
+  only source of the creation date (see §8, pitfall 10). Only sessions that
+  appeared while the page was open are written; for old ones the estimate
+  remains `updatedAt`.
+- `collapsed` — which nodes (groups, subgroups and favorites) are collapsed,
+  the same key `<workspaceId>\u0000<nodeId>`, the value — `true` (an expanded node
+  has no key; `false` and garbage are dropped by normalisation). A top-level
+  map rather than a flag in the node, for the same reason as `sorts`
+  (pitfall 13): the node is rebuilt by normalisation and by snapshot merging
+  (`mergeNodes`), and a flag would get lost on every tab merge. Collapsedness
+  may not exist at all — the panel reads it as "expanded" (`isCollapsed`), so
+  an old document opens without a migration. Deleting a node removes its key
+  together with the `sorts` key (`withoutNodeKeys`), merging snapshots merges
+  the maps (`mergeMaps`: the own choice wins, a foreign key is added) —
+  otherwise after a reload one browser would collapse a node and another would
+  not. The price is the same as that of the "lose nothing" rule: a card
+  expanded in one tab may end up collapsed again if another tab still holds
+  its key.
 
-Карточка группы: линия слева `border-left:3px solid var(--pod-color)` (при
-`null` — обычная граница темы). Сессии рендерятся **внутри** карточки, поэтому
-линия идёт вдоль группы и её сессий — это и есть «линия-граница, объединяющая
-группу и сессии».
+Group card: a line on the left `border-left:3px solid var(--pod-color)` (with
+`null` — the ordinary border of the theme). Sessions are rendered **inside**
+the card, so the line runs along the group and its sessions — that is the
+"border line joining the group and its sessions".
 
-Левый грip — 10×20px у левого края карточки, `cursor:grab`. Перетаскивание —
-pointer-события, а не HTML5 DnD: `pointerdown` на грipе, `pointermove`/`pointerup`
-на `document` (capture), позиция вставки считается по серединам карточек,
-линия вставки — `::before` у карточки на границе. Точка сброса пересчитывается
-из `moveGroupIn`, поэтому «бросить на себя» — no-op. Для клавиатуры — стрелки
-вверх/вниз на грipе.
+The left grip — 10×20px at the left edge of the card, `cursor:grab`.
+Dragging uses pointer events, not HTML5 DnD: `pointerdown` on the grip,
+`pointermove`/`pointerup` on `document` (capture), the insertion position is
+computed from the midpoints of the cards, the insertion line is a `::before`
+on the card at the boundary. The drop point is recomputed from `moveGroupIn`,
+so "drop onto itself" is a no-op. For the keyboard — up/down arrows on the
+grip.
 
-У подгруппы такой же жест своим грipом (`pod-grip-sub`, 8×16): `beginSubDrag`
-считает середины только `[data-pod-subgroup]` внутри карточки родителя, поэтому
-перестановка идёт по `moveSubgroupIn` — внутри группы и только там. Линия
-вставки — отдельный атрибут `data-sub-drop` (у групп — `data-drop`): две
-перестановки не видят друг друга, и «бросить на себя» тоже no-op. Клавиатура —
-те же стрелки на грipе подгруппы.
+A subgroup has the same gesture with its own grip (`pod-grip-sub`, 8×16):
+`beginSubDrag` computes the midpoints only of `[data-pod-subgroup]` inside the
+parent card, so reordering goes through `moveSubgroupIn` — inside the group
+and only there. The insertion line is a separate attribute `data-sub-drop`
+(groups have `data-drop`): the two reorderings do not see each other, and
+"drop onto itself" is a no-op there too. The keyboard — the same arrows on
+the grip of the subgroup.
 
-Видимые точки у грipa подгруппы узкие (8px), а промахнуться по ним легко, и
-поэтому **цель захвата шире самих точек**: `pod-grip-sub::before` — невидимая
-накладка `left:-9px; right:-9px`, так что реально хватается полоса ≈26×16
-(9 + 8 + 9). Слева она вся в пустом поле карточки. Справа 4px — зазор до
-кружка цвета, а остальные 5px лежат поверх его левого края: там приоритет у
-кружка (`.pod-group-head .pod-dot{position:relative;z-index:1}`), поэтому
-цвет открывается кликом по всему кружку, а не только по его правой части.
-Накладка — часть того же элемента,
-поэтому `pointerdown` приходит на сам грip (`event.currentTarget`), и
-`beginSubDrag` ничего не пришлось менять; наведение на пустую полосу тоже
-подсвечивает точки (`:hover` → `opacity: 1`).
+The visible dots of the subgroup grip are narrow (8px), and it is easy to miss
+them, which is why **the hit target is wider than the dots themselves**:
+`pod-grip-sub::before` is an invisible overlay `left:-9px; right:-9px`, so a
+strip of ≈26×16 (9 + 8 + 9) is really grabbed. On the left it is all in the
+empty margin of the card. On the right 4px are the gap to the colour circle,
+and the remaining 5px lie over its left edge: there the circle has priority
+(`.pod-group-head .pod-dot{position:relative;z-index:1}`), so the colour opens
+on a click anywhere on the circle, not only on its right part. The overlay is
+part of the same element, so `pointerdown` arrives on the grip itself
+(`event.currentTarget`), and `beginSubDrag` needed no change; hovering the
+empty strip highlights the dots as well (`:hover` → `opacity: 1`).
 
-**Карточка сворачивается кликом по названию.** Имя в шапке — кнопка
-(`role="button"`, `aria-expanded`): клик, а также Enter/Space с клавиатуры,
-прячет тело карточки — сессии, подгруппы и «+ Подгруппа»; шапка остаётся
-целиком (грip, кружок цвета, имя с шевроном, порядок, счётчик, действия). У
-подгруппы прячутся только её сессии. Тело не рисуется вовсе, а не прячется
-CSS: в DOM не остаётся ни строк, ни целей броска. Шеврон слева от имени —
-индикатор (`aria-hidden`, повёрнут у свёрнутой карточки), а не вторая кнопка:
-цель клика одна. Состояние — карта `collapsed` в документе хоста (см. выше),
-то есть сворачивание переживает перезагрузку и смену origin. Свёрнутые
-карточки участвуют в перестановке как обычно: середины считаются по их
-короткой шапке.
+**The card collapses on a click on the title.** The name in the head is a
+button (`role="button"`, `aria-expanded`): a click, and also Enter/Space from
+the keyboard, hides the body of the card — sessions, subgroups and
+`+ Subgroup`; the head stays whole (grip, colour circle, name with a chevron,
+order, counter, actions). For a subgroup only its sessions are hidden. The
+body is not rendered at all rather than hidden with CSS: neither rows nor drop
+targets remain in the DOM. The chevron to the left of the name is an indicator
+(`aria-hidden`, turned on a collapsed card), not a second button: there is one
+click target. The state is the `collapsed` map in the host document (see
+above), so collapsing survives a reload and an origin change. Collapsed cards
+take part in reordering as usual: the midpoints are computed from their short
+head.
 
-**Имя при этом остаётся выделяемым текстом.** Кнопка из текста — двойная
-природа: его и нажимают, и копируют. `user-select:none` был бы простым
-решением, но отнял бы копирование названия, поэтому гасится ровно то, что
-делает двойной и тройной клик: обработчик `mousedown` отменяет стандартное
-поведение второго и следующих нажатий (`event.detail > 1`), и слово/абзац не
-выделяются. Первый `mousedown` не отменяется — поэтому **hold-and-drag
-выделяет название как обычный текст**. А если в момент `click` выделение уже
-есть (человек его только что протянул мышью), клик не переключает карточку:
-иначе одним жестом и выделялось бы, и сворачивалось. Проверяет это
-`hasTextSelection()` (`window.getSelection`, пробелы за выделение не считаются);
-клавиатура проверку не проходит насквозь — Enter/Space переключают всегда.
+**The name stays selectable text.** A button made of text has a double nature:
+it is both pressed and copied. `user-select:none` would be a simple solution,
+but it would take away the copying of the title, so exactly what makes a
+double and a triple click is suppressed: the `mousedown` handler cancels the
+default behaviour of the second and subsequent presses (`event.detail > 1`),
+and the word/paragraph is not selected. The first `mousedown` is not cancelled
+— which is why **hold-and-drag selects the title like ordinary text**. And if
+a selection already exists at the moment of `click` (the person has just
+dragged it with the mouse), the click does not toggle the card: otherwise one
+gesture would both select and collapse. `hasTextSelection()` checks it
+(`window.getSelection`, spaces do not count as a selection); the keyboard does
+not go through the check — Enter/Space always toggle.
 
-Создание: кнопка «Новая группа» в тулбаре, форма — имя (Enter — создать) и
-палитра из 8 цветов плюс «без цвета». Имя обязательно, цвет — нет.
-Переименование — карандаш в полосе действий (Enter — сохранить, Esc — отмена);
-двойного клика по имени больше нет: клик по нему — сворачивание, и вторая
-дорога к тому же переименованию только мешала (грабли 28);
-удаление — двумя кликами (первый взводит «Удалить?»), при удалении группы её
-сессии возвращаются в обычный вид.
+Creation: the `New group` button in the toolbar, the form — a name (Enter —
+create) and a palette of 8 colours plus `No color`. The name is required, the
+colour is not. Renaming — the pencil in the action strip (Enter — save, Esc —
+cancel); a double click on the name is gone: a click on it is collapsing, and
+a second road to the same renaming only got in the way (pitfall 28); deletion
+— two clicks (the first arms `Delete?`), and deleting a group sends its
+sessions back to the normal view.
 
-**Цвет можно менять в любой момент**, не только в форме создания. Палитру
-открывает одно место — кружок цвета в шапке карточки (`togglePalette(nodeId)`;
-16×16 кнопка, внутри 10-пиксельный кружок цвета, у группы без цвета он
-пунктирный — видно, что цвет можно задать), и он же цвет показывает. Сама
-палитра подписана «Цвет группы» (у подгруппы — «Цвет подгруппы»). Кнопки-капли
-`DropletGlyph` в полосе действий больше нет: она открывала ту же палитру, что и
-кружок, и человек спрашивал, какая из двух «настоящая». Полоса действий теперь
-несёт только переименование и удаление. В поповере «в группу» тот же цвет —
-уже маркер `pod-mark` (9×9, не кликабельный).
+**The colour can be changed at any moment**, not only in the creation form.
+The palette is opened by one place — the colour circle in the card head
+(`togglePalette(nodeId)`; a 16×16 button with a 10-pixel colour circle inside,
+dashed for a group without colour, so that you can see a colour can be set),
+and it is also what shows the colour. The palette itself is labelled
+`Group color` (for a subgroup — `Subgroup color`). The `DropletGlyph` droplet
+button in the action strip is gone: it opened the same palette as the circle,
+and the person asked which of the two was "the real one". The action strip now
+carries only renaming and deletion. In the "to group" popover the same colour
+is already a marker `pod-mark` (9×9, not clickable).
 
-## 5a. Порядок, pin и избранное
+## 5a. Order, pin and favorites
 
-**Порядок.** В шапке каждой карточки (и у избранного) стоит компактный
-`<select>` с тремя подписями — «По изменению», «По созданию», «По имени».
-Выбор пишется в `sorts` для этой группы. Даты сортируются новыми сверху, имена
-— по возрастанию, через `Intl.Collator` с `numeric: true` и
-`sensitivity: 'base'` («Сессия 10» после «Сессия 9», регистр не важен). Ничьи
-разводятся id, чтобы порядок не «дрожал» между перерисовками. Строки собирает
-чистая `buildSessionRows`: фильтр членства → отбрасывание `blank` → порядок →
-разделение на закреплённые и обычные.
+**Order.** In the head of every card (and of favorites) there is a compact
+`<select>` with three labels — `Last modified`, `Created`, `Name`. The choice
+is written to `sorts` for that group. Dates are sorted newest first, names —
+ascending, through `Intl.Collator` with `numeric: true` and
+`sensitivity: 'base'` (`Session 10` after `Session 9`, case does not matter).
+Ties are separated by id so that the order does not "jitter" between
+re-renders. The rows are assembled by the pure `buildSessionRows`: membership
+filter → dropping `blank` → order → splitting into pinned and ordinary.
 
-**Pin.** Кнопка-кнопка (канцелярская) в строке сессии внутри панели, на hover;
-у закреплённой она видна всегда и подсвечена. Закреплённые идут над списком
-**независимо** от выбранного порядка, а внутри блока закреплённых действует
-тот же порядок. В строке обычного списка pin не нужен: там он у ядра (слот
-`sidebar.workspaces.session.action`, наш pin — про группу).
+**Pin.** A pushpin button in the session row inside the panel, on hover; for a
+pinned one it is always visible and highlighted. Pinned sessions go above the
+list **regardless** of the chosen order, and inside the pinned block the same
+order applies. In a row of the normal list a pin is not needed: there it
+belongs to the core (slot `sidebar.workspaces.session.action`, ours is about
+the group).
 
-**Избранное.** Виртуальная группа над всеми: карточка с звездой, счётчиком и
-своим селектором порядка, без грipа, переименования, цвета и удаления — иначе
-она стала бы обычной группой и потеряла смысл. Сессия попадает туда звездой в
-полосе строки (запись `podgroups-fav`, order 240) или первой строкой поповера
-«в группу». Избранная сессия исчезает из обычного списка и показывается в
-карточке; крестик на её строке возвращает её обратно.
+**Favorites.** A virtual group above all: a card with a star, a counter and
+its own order selector, without a grip, renaming, colour or deletion —
+otherwise it would become an ordinary group and lose its meaning. A session
+gets there by the star in the strip of the row (the `podgroups-fav` entry,
+order 240) or by the first row of the "to group" popover. A favorite session
+disappears from the normal list and is shown in the card; the cross on its row
+returns it back.
 
-**Порядок карточек.** Полоса над списком (`pod-gsort`) задаёт порядок самих
-групп в воркспейсе: «Вручную» (по умолчанию — порядок массива `groups`, его
-меняет грip), «По изменению» и «По созданию». Считает чистая `arrangeGroups`:
-ключ узла — `nodeStamps` по самому узлу (`createdAt`/`touchedAt`) и по его
-сессиям с сессиями подгрупп (последний `updatedAt` — «изменение», самый ранний
-`createdFor` — нижняя граница «создания»); даты — новыми сверху, ничьи
-разводит ручной порядок, чтобы карточки не «дрожали» между перерисовками.
-Перетаскивание при этом выключено: `beginDrag`/`moveByKeyboard` выходят сразу,
-грip получает `data-locked="true"` и подсказку «переключите на Вручную». Так
-сортировка и ручная перестановка не спорят за один и тот же индекс: `moveGroup`
-адресует позиции массива, а порядок в DOM в датах другой. Переключение обратно
-на «Вручную» возвращает ровно прежний вид — массив никто не трогал.
+**Card order.** The strip above the list (`pod-gsort`) sets the order of the
+groups themselves in the workspace: `Manual` (the default — the order of the
+`groups` array, which the grip changes), `Last modified` and `Created`. It is
+computed by the pure `arrangeGroups`: the node key is `nodeStamps` by the node
+itself (`createdAt`/`touchedAt`) and by its sessions together with the
+sessions of its subgroups (the last `updatedAt` — "change", the earliest
+`createdFor` — the lower bound of "creation"); dates newest first, ties are
+separated by the manual order so that the cards do not "jitter" between
+re-renders. Dragging is disabled in that case: `beginDrag`/`moveByKeyboard`
+return at once, the grip gets `data-locked="true"` and the hint
+`Switch to Manual to drag groups`. That way sorting and manual reordering do
+not argue over the same index: `moveGroup` addresses array positions, and the
+DOM order in the date modes is different. Switching back to `Manual` returns
+exactly the previous view — nobody touched the array.
 
-Порядок карточек в панели: `Favorites`, затем группы в порядке массива
-`groups` (или в выбранном порядке `groupSorts`). Карточка избранного помечена `data-fav="true"` и **не** имеет
-`data-pod-group`, поэтому перетаскивание групп (оно считает середины карточек
-по этому атрибуту) её не видит и индексы не сдвигает. Внутри карточки группы
-порядок подгрупп — порядок массива `children`: его меняет грip подгруппы
-(`data-pod-subgroup`, `moveSubgroupIn`), и на порядок групп он не влияет; в
-обратную сторону — так же, перестановка группы везёт её подгруппы вместе с
-собой.
+The order of the cards in the panel: `Favorites`, then the groups in the order
+of the `groups` array (or in the chosen `groupSorts` order). The favorites
+card is marked `data-fav="true"` and does **not** have `data-pod-group`, so
+group dragging (it computes card midpoints by that attribute) does not see it
+and does not shift the indices. Inside a group card the order of subgroups is
+the order of the `children` array: the subgroup grip changes it
+(`data-pod-subgroup`, `moveSubgroupIn`), and it does not affect the order of
+groups; the other way round it is the same — reordering a group carries its
+subgroups along with it.
 
-Пустая сессия («New session») звёздочку получает, но `hiddenSessionIds`
-пропускает `blank`-сессии: черновик нельзя прятать из списка, иначе его не
-вернуть.
+An empty session (`New session`) does get a star, but `hiddenSessionIds` skips
+`blank` sessions: a draft cannot be hidden from the list, otherwise there
+would be no way to get it back.
 
-## 5b. Подгруппы в группе
+## 5b. Subgroups inside a group
 
-Группа может держать подгруппы — ровно один уровень вложенности: сессии
-раскладываются по «коробкам» внутри коробки, а не в дерево произвольной
-глубины. Причины плоской модели: id узлов — общее пространство имён (по нему
-работают `assignments`, `pinned` и `sorts`, и им не нужен путь до узла), а
-панель шириной 336px с рекурсией быстро перестаёт читаться.
+A group can hold subgroups — exactly one level of nesting: sessions are sorted
+into "boxes" inside a box, not into a tree of arbitrary depth. The reasons for
+the flat model: node ids are one shared namespace (that is what `assignments`,
+`pinned` and `sorts` work on, and they do not need a path to the node), and a
+336px-wide panel with recursion quickly stops being readable.
 
-- Карточка подгруппы — та же карточка, но `class="pod-group pod-subgroup"` и
-  **без** `data-pod-group` — атрибута, по которому перетаскивание групп считает
-  середины карточек: иначе вложенная карточка сдвигала бы индексы перестановки
-  групп. У подгруппы свой грip (`pod-grip-sub`), который двигает её только
-  внутри этой группы (`beginSubDrag` → `moveSubgroupIn`); порядок — порядок
-  массива `children`. Видимая ширина точек — 8px, а цель захвата шире
-  (невидимый `::before` на 9px в обе стороны: 9+8+9 ≈ 26×16): узкий грip было
-  трудно поймать курсором. Слева накладка лежит в пустом поле карточки, справа
-  4px — зазор до кружка цвета, а дальше она уходит под кружок и его кликов не
-  отнимает (`.pod-dot` поднят `z-index:1`).
-- **Подгруппа может стоять над чатами.** Тело карточки разрезано блоком
-  сессий: подгруппы до разреза рисуются над чатами, остальные — под ними.
-  Разрез — одно число `chatsAt` в узле группы (сколько подгрупп выше блока
-  чатов), а не флаг на каждой подгруппе: порядок и «где чаты» меняются одной
-  операцией `moveSubgroupIn(..., side)`. Новая подгруппа всегда встаёт наверх —
-  `addSubgroupIn` кладёт её первой и поднимает границу на единицу, поэтому
-  новая карточка оказывается выше чатов, а уже стоявшие над чатами подгруппы
-  остаются над ними. Документ без `chatsAt` читается как `0` — прежний вид,
-  чаты над всеми подгруппами.
-- **Перенос через чаты — тем же грipом.** Блок чатов несёт `data-pod-chats` и
-  участвует в броске как разрез: верхняя половина блока — встать над чатами,
-  нижняя — под ними. Линия вставки рисуется на самом блоке (`data-sub-drop`
-  `above`/`below`: сверху или снизу), а линии на карточках подгрупп в этот
-  момент не рисуются — подсказка совпадает с местом, куда карточка встанет.
-  Внутри своей зоны подгруппы по-прежнему меняются местами; стрелки вверх/вниз
-  на грipе проходят ту же последовательность, включая шаг через чаты (с первой
-  нижней вверх — над чатами, с последней верхней вниз — под них). Бросок без
-  блока чатов (у группы нет своих сессий) сторону не меняет: граница остаётся
-  там, где была, и линия броска живёт на карточках.
-- Свойства подгруппы: имя (карандаш в полосе действий — как у группы, двойного
-  клика по имени нет), цвет (кружок в шапке — единственный
-  вход в палитру, как и у группы; своя подпись «Цвет подгруппы»), порядок
-  (`<select>` в её шапке, независимый от родителя), счётчик, удаление двумя
-  кликами. Клик по имени сворачивает подгруппу: прячутся её сессии, шапка
-  остаётся; состояние — та же карта `collapsed`, ключ `<workspaceId>\u0000<childId>`.
-- Счётчик группы — сумма: свои сессии плюс сессии всех её подгрупп. Пустой
-  список «своих» сессий у группы с подгруппами не рисуется: сообщение «Пока
-  нет сессий» там было бы шумом, а не фактом.
-- Создание — видимая кнопка «+ Подгруппа» внизу карточки (не только в
-  hover-полосе действий: иконку без подписи не находят, см. грабли 16) и форма
-  с именем и цветом, как у создания группы. Enter — создать, Esc — отмена.
-  Готовая подгруппа появляется не под формой, а наверху карточки — над чатами.
-- Назначение — обычное: сессия из поповера «в группу» (в списке подгруппы идут
-  под своей группой с отступом 18px и `data-depth="1"`) или перетаскиванием
-  строки на карточку подгруппы. `assignToGroup` проверяет id через `findNode`,
-  поэтому подгруппа принимается так же, как группа.
-- Удаление узла — одна операция `removeNodeIn`: подгруппа уносит только свои
-  сессии (возвращаются в обычный список), группа — свои и сессии всех
-  подгрупп; закрепления, порядки и свёрнутость удалённых узлов вычищаются
-  (`withoutNodeKeys`).
+- A subgroup card is the same card, but `class="pod-group pod-subgroup"` and
+  **without** `data-pod-group` — the attribute group dragging uses to compute
+  the midpoints of cards: otherwise a nested card would shift the group reorder
+  indices. A subgroup has its own grip (`pod-grip-sub`) that moves it only
+  inside this group (`beginSubDrag` → `moveSubgroupIn`); the order is the order
+  of the `children` array. The visible width of the dots is 8px, while the grab
+  target is wider (an invisible `::before` of 9px on each side: 9+8+9 ≈ 26×16):
+  a narrow grip was hard to catch with the cursor. On the left the overlay lies
+  in the empty field of the card; on the right there is a 4px gap up to the
+  colour circle, and past that it goes under the circle and does not take its
+  clicks (`.pod-dot` is raised with `z-index:1`).
+- **A subgroup can stand above the chats.** The body of the card is cut by the
+  sessions block: subgroups before the cut are drawn above the chats, the rest
+  below them. The cut is one number, `chatsAt`, in the group node (how many
+  subgroups stand above the chats block), not a flag on every subgroup: the
+  order and "where the chats are" change in one operation
+  `moveSubgroupIn(..., side)`. A new subgroup always goes to the top —
+  `addSubgroupIn` puts it first and raises the boundary by one, so the new card
+  ends up above the chats, while subgroups that already stood above the chats
+  stay above them. A document without `chatsAt` is read as `0` — the previous
+  look, chats above all subgroups.
+- **Moving across the chats uses the same grip.** The chats block carries
+  `data-pod-chats` and takes part in the drop as the cut: the upper half of the
+  block means stand above the chats, the lower half below them. The insertion
+  line is drawn on the block itself (`data-sub-drop` `above`/`below`: at the top
+  or at the bottom), and the lines on the subgroup cards are not drawn at that
+  moment — the hint matches where the card will land. Inside its own zone
+  subgroups still swap places; the up/down arrows on the grip go through the
+  same sequence, including the step across the chats (from the first bottom one
+  up — above the chats, from the last top one down — below them). A drop
+  without a chats block (the group has no sessions of its own) does not change
+  the side: the boundary stays where it was, and the drop line lives on the
+  cards.
+- Subgroup properties: name (a pencil in the action strip — as with a group,
+  there is no double click on the name), colour (the circle in the header — the
+  only way into the palette, as with a group; its own label `Subgroup colour`),
+  order (a `<select>` in its header, independent of the parent), counter,
+  deletion with two clicks. A click on the name collapses the subgroup: its
+  sessions are hidden, the header stays; the state is the same `collapsed` map,
+  key `<workspaceId>\u0000<childId>`.
+- A group's counter is a sum: its own sessions plus the sessions of all its
+  subgroups. The empty list of "own" sessions is not drawn for a group that has
+  subgroups: the `No sessions yet` message there would be noise, not a fact.
+- Creation — a visible `+ Subgroup` button at the bottom of the card (not only
+  in the hover action strip: an icon without a label is not found, see pitfall
+  16) and a form with a name and a colour, as in group creation. Enter creates,
+  Esc cancels. The finished subgroup appears not under the form but at the top
+  of the card — above the chats.
+- Assignment is the usual one: a session from the "to group" popover (in the
+  list subgroups go under their group with an 18px indent and
+  `data-depth="1"`) or by dragging the row onto the subgroup card.
+  `assignToGroup` checks the id through `findNode`, so a subgroup is accepted
+  just like a group.
+- Deleting a node is one operation, `removeNodeIn`: a subgroup takes only its
+  own sessions with it (they return to the ordinary list), a group takes its
+  own and the sessions of all subgroups; pins, orders and collapsed state of
+  the deleted nodes are cleaned out (`withoutNodeKeys`).
 
-## 5c. Заметки к сессии
+## 5c. Session notes
 
-У сессии в группе (и в подгруппе) может быть короткая заметка — обычный текст
-под строкой, а не всплывающая подсказка: заметку читают не наводясь.
+A session in a group (and in a subgroup) can have a short note — plain text
+under the row, not a tooltip: a note is read without hovering.
 
-- **Кнопка с листком** стоит в строке сессии рядом с pin (`pod-session-note`,
-  тот же размер 18×18, видна при наведении и постоянно, когда заметка уже
-  есть). Клик раскрывает поле ввода на месте строки; **Enter** убирает поле и
-  оставляет текст, **Esc** закрывает без записи, уход фокуса сохраняет.
-- **Клик по самому тексту** открывает то же поле: «изменить заметку» не нужно
-  искать отдельной кнопкой. Пустой текст, введённый поверх, снимает заметку.
-- Текст заметки — `11px/15px` против `12px/16px` у названия сессии, цвет
-  вторичный (как у служебных подписей), начинается с того же отступа 4px, что
-  и название: это вторая строка той же карточки, а не новая колонка. Переводы
-  строк сохраняются (`white-space:pre-wrap`), длинный текст переносится.
-- Строка сессии стала колонкой: `.pod-session` (`flex-direction:column`) +
-  `.pod-session-line` (прежняя горизонтальная полоса с открытием, pin и
-  крестиком). Подсветка по наведению осталась на всей карточке, включая
-  заметку.
-- В **избранном** кнопки заметки нет: заметка живёт в записи воркспейса и
-  только у назначенной сессии, а звезда назначение снимает. `renderSessions`
-  получает это одним флагом `withNotes = !favorites`.
-- Заметку пишет `setNoteIn` (обёртка `setNote` → кэш и документ хоста): пишет только
-  назначенной сессии и возвращает тот же `state`, если текст не изменился, —
-  лишней записи и перерисовки не будет.
-- Состояние поля (`noteEditingId`, `noteDraft`) — как у переименования: открыто
-  ровно одно поле, `noteCancelRef` не даёт blur при размонтировании сохранить
-  отменённое по Esc.
+- **The note button** sits in the session row next to pin (`pod-session-note`,
+  the same 18×18 size, visible on hover and permanently once a note exists). A
+  click expands an input in place of the row; **Enter** removes the field and
+  keeps the text, **Esc** closes without saving, losing focus saves.
+- **A click on the text itself** opens the same field: `Edit note` does
+  not need to be hunted for in a separate button. An empty text entered over it
+  removes the note.
+- The note text is `11px/15px` against `12px/16px` for the session title, in a
+  secondary colour (like auxiliary captions), starting at the same 4px indent
+  as the title: it is the second line of the same card, not a new column. Line
+  breaks are preserved (`white-space:pre-wrap`), long text wraps.
+- The session row became a column: `.pod-session` (`flex-direction:column`) +
+  `.pod-session-line` (the former horizontal strip with open, pin and the
+  cross). The hover highlight stayed on the whole card, including the note.
+- In **favorites** there is no note button: the note lives in the workspace
+  record and only for an assigned session, and the star removes the assignment.
+  `renderSessions` receives this with one flag, `withNotes = !favorites`.
+- The note is written by `setNoteIn` (a wrapper over `setNote` → cache and host
+  document): it writes only for an assigned session and returns the same
+  `state` if the text did not change — no superfluous write and redraw.
+- The field state (`noteEditingId`, `noteDraft`) is like renaming: exactly one
+  field is open, and `noteCancelRef` prevents blur on unmount from saving what
+  was cancelled with Esc.
 
-## 5d. Хранение: документ на хосте, кэш в браузере
+## 5d. Storage: the document on the host, the cache in the browser
 
-До этой правки состояние жило в `localStorage['dsh-podgroups.v1']`, и это было
-не решение, а баг: `localStorage` привязан к **origin**, поэтому
-`http://127.0.0.1:3080`, `http://localhost:3080` и tailnet-имя — три РАЗНЫХ
-хранилища одного и того же сервера. Открыл GUI по другому адресу (или в другом
-браузере) — сессии на месте, а группы «пропали»: они лежали в хранилище
-другого origin. Симптом человека дословно: «сессии те же остались, но они не в
-podgroups группах, а просто в листе сессий».
+Before this change the state lived in `localStorage['dsh-podgroups.v1']`, and
+that was not a decision but a bug: `localStorage` is bound to the **origin**, so
+`http://127.0.0.1:3080`, `http://localhost:3080` and the tailnet name are three
+DIFFERENT stores of the same server. Open the GUI at another address (or in
+another browser) and the sessions are there while the groups "disappeared":
+they lay in the store of another origin. The report, word for word: "the
+sessions are the same, but they are not in podgroups groups, just in the session
+list".
 
-Теперь источник правды — файл на хосте, один на все браузеры и все адреса:
+Now the source of truth is a file on the host, one for all browsers and all
+addresses:
 
-| что | где |
+| what | where |
 |---|---|
-| документ | `$DSH_HOME/plugin-data/podgroups/state.json` (по умолчанию `~/.dsh/plugin-data/podgroups/state.json`) |
-| формат | `{"version":1,"rev":N,"savedAt":<epoch ms>,"state":{…}}` — `state` и есть состояние плагина |
-| запись | `tmp` + `rename` в том же каталоге: каталог `0700`, файл `0600`, половины документа не бывает |
-| чтение/запись | `GET /podgroups/state`, `POST /podgroups/save` — за `guardedServer` (та же проверка Host/Origin и cookie, что у `/api`) |
-| кэш браузера | `localStorage['dsh-podgroups.v1']` + отметка снимка `['dsh-podgroups.v1.saved-at']` |
+| document | `$DSH_HOME/plugin-data/podgroups/state.json` (by default `~/.dsh/plugin-data/podgroups/state.json`) |
+| format | `{"version":1,"rev":N,"savedAt":<epoch ms>,"state":{…}}` — `state` is the plugin state |
+| write | `tmp` + `rename` in the same directory: directory `0700`, file `0600`, half a document never happens |
+| read/write | `GET /podgroups/state`, `POST /podgroups/save` — behind `guardedServer` (the same Host/Origin and cookie check as `/api`) |
+| browser cache | `localStorage['dsh-podgroups.v1']` + snapshot mark `['dsh-podgroups.v1.saved-at']` |
 
-Каталог и потолок состояния — `Config` записи: `directory` (по умолчанию
-`$DSH_HOME/plugin-data/podgroups`) и `maxBytes` (по умолчанию 4 МиБ на
-сериализованный `state`; больше — явный `413`, а не молчаливое усечение).
-Узел группы в `state` — `{id, name, color, children, chatsAt}`: `chatsAt` —
-сколько подгрупп стоит выше блока чатов (см. §5b), у подгруппы этого поля нет.
-Формат читается в обе стороны: документ без `chatsAt` валиден и даёт `0`, а
-хост-половина содержимое узлов не проверяет — нормализация живёт в клиенте.
+The directory and the state ceiling are the record's `Config`: `directory` (by
+default `$DSH_HOME/plugin-data/podgroups`) and `maxBytes` (by default 4 MiB per
+serialized `state`; more is an explicit `413`, not silent truncation). A group
+node in `state` is `{id, name, color, children, chatsAt}`: `chatsAt` is how many
+subgroups stand above the chats block (see §5b); a subgroup has no such field.
+The format is read both ways: a document without `chatsAt` is valid and yields
+`0`, and the host half does not validate node contents — normalisation lives in
+the client.
 
-**Почему CAS, а не «последний победил».** У одной страницы может быть две
-вкладки, а у сервера — два браузера. `rev` увеличивается на каждой записи,
-запись со старой ревизией получает `409` с актуальным документом; клиент
-сводит свой снимок с ним объединением (`mergeStates`) и повторяет с ревизией
-хоста. Объединение устроено по принципу «ничего не терять»: группы и подгруппы
-сводятся по id (локальные имя, цвет и граница чатов `chatsAt` сильнее, чужая
-группа с её сессиями добавляется в конец — то есть под чаты), назначения,
-заметки, порядки и реестр `seen` — по ключу (локальное сильнее, чужое
-недостающее добавляется), избранное — объединение списков (но назначение всё
-равно сильнее). Цена названа честно: удаление, сделанное в
-другой вкладке, при объединении может вернуться. Это осознанный выбор —
-потерять созданную группу хуже, чем вернуть удалённую.
+**Why CAS and not "last write wins".** One page can have two tabs, and one
+server two browsers. `rev` is incremented on every write, a write with an old
+revision gets `409` with the current document; the client reconciles its
+snapshot with it by union (`mergeStates`) and retries with the host's revision.
+The union is built on "lose nothing": groups and subgroups are merged by id
+(local name, colour and chats boundary `chatsAt` win; someone else's group with
+its sessions is appended at the end — that is, below the chats), assignments,
+notes, orders and the `seen` registry by key (the local one wins, a missing
+foreign one is added), favorites as a union of lists (but an assignment still
+wins). The price is stated honestly: a deletion made in another tab may come
+back in the union. This is a deliberate choice — losing a created group is worse
+than bringing back a deleted one.
 
-**План на старте** (`syncPlan`, чистая функция — проверяется тестом без сети):
+**The plan at start** (`syncPlan`, a pure function — tested without the
+network):
 
-| ситуация | что делает клиент |
+| situation | what the client does |
 |---|---|
-| на хосте документа нет, в браузере есть | **миграция**: браузерный снимок уезжает на хост с `rev` 0 |
-| в браузере пусто (новый origin) | принимает документ хоста — это и есть починка бага |
-| кэш браузера новее хоста (правка не успела уехать) | объединяет и отправляет |
-| кэш без отметки времени (жил до хоста) | объединяет: его тоже бывает жалко |
-| и там и там пусто | ничего не пишет — файл появится с первой правкой |
+| no document on the host, one in the browser | **migration**: the browser snapshot goes to the host with `rev` 0 |
+| the browser is empty (a new origin) | accepts the host document — this is the bug fix itself |
+| the browser cache is newer than the host (an edit did not manage to leave) | merges and sends |
+| the cache has no timestamp (it lived before the host) | merges: that one can be a pity to lose too |
+| both are empty | writes nothing — the file appears with the first edit |
 
-Правка пишется в кэш **синхронно**, а на хост уходит с дебаунсом
-`PUSH_DELAY_MS` (300 мс): серия «создал группу → перекрасил → назвал» уезжает
-одной записью. Не уехала (закрыли вкладку, легла сеть) — снимок уже в кэше с
-отметкой времени, и следующий старт либо отправит его, либо сведёт с хостовым;
-при недоступном хосте есть повторы `PUSH_RETRY_MS` × `PUSH_MAX_RETRIES`.
+An edit is written to the cache **synchronously** and goes to the host with a
+`PUSH_DELAY_MS` debounce (300 ms): a series "created a group → recoloured it →
+named it" leaves as one write. If it did not leave (the tab was closed, the
+network dropped), the snapshot is already in the cache with a timestamp, and the
+next start either sends it or reconciles it with the host one; when the host is
+unreachable there are retries `PUSH_RETRY_MS` × `PUSH_MAX_RETRIES`.
 
-Хост старый (маршрутов нет, 404/405) — плагин не ломается: канал выключается и
-всё работает как раньше, на одном `localStorage`. Поэтому обновление
-клиентской половины не требует, чтобы сервер перезапустили в ту же секунду.
+The host is old (no routes, 404/405) — the plugin does not break: the channel
+switches off and everything works as before, on `localStorage` alone. That is
+why updating the client half does not require the server to be restarted in the
+same second.
 
-Человек видит, где лежит документ, в настройках панели: строка «Хранилище» —
-«Документ на хосте» или «Только этот браузер». Это единственный способ отличить
-«сохранилось для всех» от «пока только здесь», не открывая терминал.
+A person sees where the document lives in the panel settings: the `Storage`
+row — `Document on the host` or `This browser only`. This is the only way to tell
+"saved for everyone" from "only here so far" without opening a terminal.
 
-**Сброс.** Удалить файл при остановленном сервере — но кэш браузера (с отметкой
-времени) при следующем старте увидит пустой хост и отправит снимок обратно.
-Полный сброс — удалить файл И очистить оба ключа `dsh-podgroups.v1*` в
-DevTools → Application → Local Storage на каждом origin, где плагин открывался.
-Посмотреть, что лежит в документе, можно `jq .state.workspaces` по файлу.
+**Reset.** Delete the file with the server stopped — but the browser cache (with
+a timestamp) will see an empty host at the next start and send the snapshot
+back. A full reset is deleting the file AND clearing both `dsh-podgroups.v1*`
+keys in DevTools → Application → Local Storage on every origin where the plugin
+was opened. To see what the document holds, run `jq .state.workspaces` on the
+file.
 
-## 5e. Строка сессии: статус, счётчик, архив, «ещё»
+## 5e. The session row: status, counter, archive, "more"
 
-Строка сессии в группе отвечает на те же вопросы, что и строка ядра, — иначе
-панель заставляет помнить, где та же сессия выглядит «по-настоящему».
+A session row in a group answers the same questions as the core row — otherwise
+the panel forces you to remember where the same session looks "real".
 
-**Точка статуса.** Источник — стандартный хук ядра `useSessionStatus`
-(`SessionStatusSnapshot`), который приходит в запись `shell.overlay` вместе с
-остальным стандартным набором root-скоупа. `sessionStatusOf` раскладывает его в
-те же четыре состояния и с тем же приоритетом, что `sessionStatuses` в ядре:
-`pendingInteraction` (warning) → `running` (ongoing-спиннер) →
-`completionUnread` (done) → `idle`. У ожидания подпись выбирается по
-`kind`: `plan-review`, `question`, иначе «ждёт подтверждения» (неизвестный вид
-ожидания — всё равно warning, а не молчание). Точка рисуется только для
-не-idle: у idle на её месте пустая ячейка 12×12, чтобы названия не прыгали.
-Геометрия и токены — свои (`StatusDot`, `.pod-state-dot`, `.pod-state-spin`),
-но повторяют `StateDot` ядра один в один (спиннер 12px, точка 8px,
-`--dsw-alias-state-success/warn/idle-primary`); импортировать ui-primitives
-нельзя — см. шапку. У архивной строки ячейки нет вовсе.
+**The status dot.** The source is the core's standard `useSessionStatus` hook
+(`SessionStatusSnapshot`), which arrives in the `shell.overlay` record together
+with the rest of the standard root-scope set. `sessionStatusOf` lays it out into
+the same four states and with the same priority as `sessionStatuses` in the
+core: `pendingInteraction` (warning) → `running` (ongoing spinner) →
+`completionUnread` (done) → `idle`. For waiting the caption is chosen by `kind`:
+`plan-review`, `question`, otherwise `Waiting for approval` (an unknown kind of
+waiting is still a warning, not silence). The dot is drawn only for non-idle:
+for idle there is an empty 12×12 cell in its place, so titles do not jump. The
+geometry and tokens are its own (`StatusDot`, `.pod-state-dot`,
+`.pod-state-spin`), but repeat the core's `StateDot` one to one (spinner 12px,
+dot 8px, `--dsw-alias-state-success/warn/idle-primary`); importing
+ui-primitives is not allowed — see the header. An archived row has no cell at
+all.
 
-**Счётчик.** `relativeTime` — копия шкалы ядра с теми же порогами (минута, час,
-сутки, 30 суток, 365 суток), подпись — из словаря (`time.now`/`time.minutes`/
-…), поэтому «3min» здесь и «3min» там — одно и то же число. Пока сессия ждёт
-человека, счётчик замещается короткой подписью ожидания — «Одобрение», «Обзор
-плана», «Ответ» (`status.compact.*`): тот же приём, что `trailingLabel` у ядра,
-и та же мысль — в этот момент важно не «сколько прошло», а чего ждут. Панель
-перерисовывается только на событиях, поэтому `useNowTick` раз в минуту двигает
-`now`: без него «3min» оставалось бы «3min» и через час. Подсказка у счётчика —
-абсолютное время `ГГГГ-ММ-ДД ЧЧ:ММ` (`stampText`), собранное руками, а не
-`toLocaleString`: тот идёт за языком браузера, а не приложения.
+**The counter.** `relativeTime` is a copy of the core scale with the same
+thresholds (minute, hour, day, 30 days, 365 days); the caption comes from the
+dictionary (`time.now`/`time.minutes`/…), so "3min" here and "3min" there are
+the same number. While a session waits for a person, the counter is replaced by
+a short waiting caption — `Approve`, `Plan review`, `Answer`
+(`status.compact.*`): the same device as the core's `trailingLabel`, and the
+same idea — at that moment what matters is not "how long ago" but what is being
+waited for. The panel redraws only on events, so `useNowTick` moves `now` once a
+minute: without it "3min" would stay "3min" even an hour later. The counter's
+tooltip is the absolute time `YYYY-MM-DD HH:MM` (`stampText`), assembled by hand
+rather than with `toLocaleString`: that one follows the browser's language, not
+the application's.
 
-**Архив.** Кнопка зовёт `uiWorkspace.archiveSession(id)` — тот же путь, что у
-кнопки ядра. Отказ «у сессии идёт работа» (`WorkspaceArchiveError` с
-`rpcError.code === 'workspace/session-active'`) — не ошибка, а вопрос: панель
-показывает блок `pod-ask` («Остановить и заархивировать сессию?») и по согласию
-повторяет вызов с `{ stopActivity: true }`; любая другая ошибка уходит в
-`pod-notice` на 6 секунд. Архивная строка серая (`data-archived="true"`), не
-открывается (в подсказке — «разархивируйте»), а кнопка становится
-«Разархивировать» (`uiWorkspace.unarchiveSession`). Архивность берётся из
-`workspaces.list.archivedSessionIds` — того же снимка, что у ядра.
+**Archive.** The button calls `uiWorkspace.archiveSession(id)` — the same path
+as the core button. The refusal "the session is working"
+(`WorkspaceArchiveError` with
+`rpcError.code === 'workspace/session-active'`) is not an error but a
+question: the panel shows the `pod-ask` block (`Stop and archive the session?`)
+and, on agreement, repeats the call with `{ stopActivity: true }`; any other
+error goes to `pod-notice` for 6 seconds. An archived row is grey
+(`data-archived="true"`), does not open (the tooltip says
+`Archived: unarchive to open`), and the button becomes `Unarchive`
+(`uiWorkspace.unarchiveSession`). Archivedness comes from
+`workspaces.list.archivedSessionIds` — the same snapshot as the core's.
 
-**«Ещё».** Это не свой список действий, а штатная фабрика
-`renderFactorySlot('contextMenu.button', …)` для цели
-`{ kind: 'session', value: { sessionId, displayTitle } }`. Поэтому меню
-собирают ВСЕ плагины, которые регистрируются на цель `session`: pin,
-переименование, форк, копирование ID, «открыть в», перенос в воркспейс, архив,
-удаление — и всё, что появится позже. Фабрика сама решает, показывать ли кнопку
-(нет ни одного вклада — кнопки нет), и сама открывает/закрывает попап.
+**"More".** This is not its own list of actions but the standard factory
+`renderFactorySlot('contextMenu.button', …)` for the target
+`{ kind: 'session', value: { sessionId, displayTitle } }`. That is why the menu
+is assembled by ALL plugins registered on the `session` target: pin, rename,
+fork, copy ID, "open in", move to workspace, archive, delete — and everything
+that appears later. The factory itself decides whether to show the button (no
+contributions — no button), and itself opens/closes the popup.
 
-Меню рисуется **порталом в `body`** и лежит вне панели, поэтому
-`useOutsideToClose` больше не закрывает панель на `pointerdown` внутри
-`[role="menu"]`: без этого первый же пункт закрывал бы панель, а действие
-выполнялось бы «в пустоту». Клик по обычному месту вне панели закрывает её
-как раньше.
+The menu is drawn **as a portal into `body`** and lies outside the panel, so
+`useOutsideToClose` no longer closes the panel on `pointerdown` inside
+`[role="menu"]`: without that the very first item would close the panel while
+the action went "into the void". A click on an ordinary place outside the panel
+closes it as before.
 
-Обе зависимости необязательны: если композиция не отдала `useSessionStatus` или
-`renderFactorySlot`, панель рисует строки без точки и без «ещё» (строки,
-архив и всё остальное работают), а не падает — та же осторожность, что у
-`uiWorkspace`.
+Both dependencies are optional: if the composition did not provide
+`useSessionStatus` or `renderFactorySlot`, the panel draws rows without the dot
+and without "more" (rows, archive and everything else work), instead of
+crashing — the same caution as with `uiWorkspace`.
 
-## 6. Кнопка «в группу» в строке сессии
+## 6. The "to group" button in the session row
 
-Запись `sidebar.workspaces.session.row.action` рисует одну иконку 16×16 в той
-же полосе, что Archive/Pin. Поповер:
+The `sidebar.workspaces.session.row.action` record draws one 16×16 icon in the
+same strip as Archive/Pin. The popover:
 
-- портал в `document.body`, `position:fixed`, ширина до 268px; высота
-  измеряется после первого кадра, поэтому поповер не вылезает за низ окна:
-  не влез снизу — раскрывается вверх, не влез и там — ограничивается
-  `max-height` (список внутри прокручивается);
-- якорь — `getBoundingClientRect()` кнопки; пока строка не наведена, полоса
-  `display:none` и прямоугольник нулевой, тогда якорем становится **строка**
-  сессии (иначе поповер прыгал в левый верхний угол);
-- fuzzy-фильтр: subsequence-оценка (непрерывное совпадение и начало строки
-  ценятся выше), пустой запрос сохраняет порядок групп;
-- клавиатура: ↑/↓ — выбор, Enter — отправить, Esc — закрыть; клик вне —
-  закрыть (клик по кнопке — только переключение);
-- **прокрутка поповер не закрывает.** Приложение скроллит чат постоянно
-  (потоковый ответ, автоскролл к выбранной строке), и раньше любой `scroll`
-  закрывал поповер — он «мигал» на долю секунды. Теперь scroll и resize
-  пересчитывают положение по якорю (rAF-троттлинг), а закрытие происходит
-  только когда якорь уехал за край окна или исчез из DOM;
-- фокус в поле фильтра ставится вручную, `focus({preventScroll:true})`:
-  браузерный `autoFocus` подкручивает контейнер к полю, и этот же scroll
-  закрывал поповер сразу после открытия;
-- первой строкой списка идёт **Favorites**: туда тоже можно отправить сессию,
-  не открывая панель; счётчик у него свой (избранные сессии воркспейса);
-- если в воркспейсе ещё нет групп — подсказка и кнопка «Открыть панель групп».
+- a portal into `document.body`, `position:fixed`, up to 268px wide; the height
+  is measured after the first frame, so the popover does not stick out past the
+  bottom of the window: it does not fit below — it opens upwards; it does not fit
+  there either — it is limited by `max-height` (the list scrolls inside);
+- the anchor is the button's `getBoundingClientRect()`; while the row is not
+  hovered the strip is `display:none` and the rectangle is zero, so the anchor
+  becomes the session **row** (otherwise the popover jumped to the top-left
+  corner);
+- a fuzzy filter: subsequence scoring (a contiguous match and the start of the
+  string are valued higher); an empty query keeps the group order;
+- keyboard: ↑/↓ selects, Enter sends, Esc closes; a click outside closes (a
+  click on the button only toggles);
+- **scrolling does not close the popover.** The application scrolls the chat
+  constantly (a streaming answer, auto-scroll to the selected row), and
+  previously any `scroll` closed the popover — it "blinked" for a fraction of a
+  second. Now scroll and resize recompute the position from the anchor (rAF
+  throttling), and closing happens only when the anchor moved past the window
+  edge or disappeared from the DOM;
+- focus in the filter field is set by hand, `focus({preventScroll:true})`: the
+  browser's `autoFocus` scrolls the container towards the field, and that same
+  scroll closed the popover right after it opened;
+- the first row of the list is **Favorites**: a session can be sent there too
+  without opening the panel; it has its own counter (the workspace's favorite
+  sessions);
+- if the workspace has no groups yet — a hint and an `Open groups panel`
+  button.
 
-После выбора `assignments` меняется, стиль скрытия пересобирается, строка
-исчезает из обычного списка, а сессия появляется в карточке группы.
+After a choice `assignments` changes, the hiding stylesheet is rebuilt, the row
+disappears from the ordinary list, and the session appears in the group card.
 
-## 6a. Перетаскивание сессии в группу (drag & drop)
+## 6a. Dragging a session into a group (drag & drop)
 
-Строку сессии из обычного списка можно **перетащить** в карточку группы —
-сессия назначается ей (`assignments`), на карточку «Избранное» — уходит в
-избранное. Никакой новой записи состояния для этого не нужно: оба пути — те же
-операции `assignToGroup` / `setFavoriteIn`, что и у кнопки «в группу».
+A session row from the ordinary list can be **dragged** onto a group card — the
+session is assigned to it (`assignments`) — or onto the `Favorites` card, which
+sends it to favorites. No new state record is needed for this: both paths are
+the same `assignToGroup` / `setFavoriteIn` operations as the "to group" button.
 
-Контракт с ядром (проверено вживую на 0.2.1-rc.2, см. §8 п. 14–15):
+The contract with the core (verified live on 0.2.1-rc.2, see §8 items 14–15):
 
-- строка сессии — `draggable`, в `dragstart` ядро кладёт
-  `dataTransfer.setData('text/plain', <sessionId>)`; строки воркспейсов кладут
-  туда же свой ключ, поэтому payload — не приговор, а кандидат;
-- пока идёт перетаскивание строки, ядро вешает на `document` `dragover`/`drop`
-  с `preventDefault` (`useNativeDragAcceptance`), чтобы бросок мимо списка не
-  считался «отказом». Наши обработчики стоят на карточках и срабатывают раньше
-  (React делегирует на корневой контейнер, он глубже `document`);
-- данные `dataTransfer` браузер отдаёт только в `drop`; в `dragover` доступен
-  лишь список `types`. Поэтому «что именно тащат» панель узнаёт из
-  отслеженного `dragstart`.
+- a session row is `draggable`; in `dragstart` the core puts
+  `dataTransfer.setData('text/plain', <sessionId>)`; workspace rows put their
+  own key there too, so the payload is a candidate, not a verdict;
+- while a row is being dragged the core hangs `dragover`/`drop` with
+  `preventDefault` on `document` (`useNativeDragAcceptance`) so that a drop past
+  the list is not counted as a "refusal". Our handlers sit on the cards and fire
+  earlier (React delegates to the root container, which is deeper than
+  `document`);
+- the browser gives `dataTransfer` data only in `drop`; in `dragover` only the
+  list of `types` is available. That is why the panel learns "what exactly is
+  being dragged" from the tracked `dragstart`.
 
-Отслеживание (`installSessionDragTracking`, capture на `document`): `dragstart`
-находит ближайшую строку `[data-row-key^="session:"]`, берёт id из ключа и
-воркспейс из `workspaces.list` — это `dragSessionStore`; `dragend` его чистит.
-Хранилище нужно только для подсветки: содержимое броска берётся из
-`dataTransfer` в момент `drop`.
+Tracking (`installSessionDragTracking`, capture on `document`): `dragstart`
+finds the nearest `[data-row-key^="session:"]` row, takes the id from the key and
+the workspace from `workspaces.list` — that is `dragSessionStore`; `dragend`
+clears it. The store is needed only for the highlight: the content of the drop is
+taken from `dataTransfer` at the moment of `drop`.
 
-Приём (`sessionDropHandlers` на карточке группы и на карточке избранного):
+Receiving (`sessionDropHandlers` on the group card and on the favorites card):
 
-- `dragover`: `preventDefault` + `stopPropagation` только пока тащат сессию;
-  подсветка (`data-drop-session`) — если сессия **этого** воркспейса, иначе
-  `dropEffect: 'none'` (курсор «нельзя»). Пока тащат сессию этого воркспейса,
-  у списка стоит `data-session-drag="true"`: все карточки получают пунктирную
-  рамку, цель — сплошное кольцо (CSS без JS-геометрии);
-- `drop`: payload проверяется через `droppableSessionId` (id должен быть в
-  `sessions.list.byId` и не быть `blank`); если в payload ключ воркспейса —
-  решает отслеженная строка. Дальше проверка владельца
-  (`workspaceOf(...) === workspaceId`): сессию чужого воркспейса не назначаем —
-  в группе она всё равно не показалась бы, её id нет в `sessionIds` воркспейса.
-  Событие, которое не наше (строка воркспейса, чужое перетаскивание), панель не
-  трогает и оставляет ядру;
-- `drag-leave` сравнивает `relatedTarget` с карточкой: переход между детьми
-  (шапка → сессия) не снимает подсветку.
+- `dragover`: `preventDefault` + `stopPropagation` only while a session is being
+  dragged; the highlight (`data-drop-session`) — if the session belongs to
+  **this** workspace, otherwise `dropEffect: 'none'` (the "not allowed" cursor).
+  While a session of this workspace is being dragged the list carries
+  `data-session-drag="true"`: all cards get a dashed border, the target a solid
+  ring (CSS, no JS geometry);
+- `drop`: the payload is checked through `droppableSessionId` (the id must be in
+  `sessions.list.byId` and must not be `blank`); if the payload has a workspace
+  key, the tracked row decides. Then the owner check
+  (`workspaceOf(...) === workspaceId`): a session of another workspace is not
+  assigned — it would not show up in the group anyway, since its id is not in
+  the workspace's `sessionIds`. An event that is not ours (a workspace row,
+  someone else's drag) the panel does not touch and leaves to the core;
+- `drag-leave` compares `relatedTarget` with the card: a transition between
+  children (header → session) does not drop the highlight.
 
-**Панель не закрывается на pointerdown по строке сессии** — это и был баг «при
-перетаскивании сессии сайдбар закрывается»: `useOutsideToClose` закрывал панель
-на первом же `pointerdown` вне её, то есть до того, как браузер начнёт
-перетаскивание. Теперь pointerdown по `[data-row-key^="session:"]` игнорируется,
-а закрывает панель **click** по строке: перетаскивание клика не порождает, так
-что обычный клик по сессии закрывает панель как раньше.
+**The panel does not close on pointerdown over a session row** — and that was
+the bug "dragging a session closes the sidebar": `useOutsideToClose` closed the
+panel on the very first `pointerdown` outside it, that is before the browser
+started the drag. Now pointerdown on `[data-row-key^="session:"]` is ignored, and
+the panel is closed by a **click** on the row: a drag does not produce a click,
+so an ordinary click on a session closes the panel as before.
 
 
-## 7. Скрытие строк: `<style>` по `data-row-key`
+## 7. Hiding rows: a `<style>` by `data-row-key`
 
-Отдельный тег `<style data-podgroups-rows>` содержит ровно те правила, которые
-нужны сейчас:
+A separate `<style data-podgroups-rows>` tag contains exactly the rules needed
+right now:
 
 ```css
 [role="treeitem"][data-row-key="session:<id>"]{display:none!important}
 ```
 
-Почему не атрибут на элементе и не MutationObserver: React пересоздаёт строки
-при каждой перерисовке, а селектор по ключу строки работает для любых будущих
-узлов. Тот же приём уже проверен в `hidden-agent` (он прячет чаты-спутники).
+Why not an attribute on the element, and not a MutationObserver: React recreates
+rows on every redraw, while a selector by the row key works for any future
+nodes. The same device is already proven in `hidden-agent` (it hides companion
+chats).
 
-Правила пересобираются на каждое изменение групп (`groupsStore.subscribe`) и на
-каждое обновление `workspaces.list`; сессии, которых нет в воркспейсе
-назначения, не прячутся. В правила попадают и **избранные**, и назначенные в
-группу сессии; `blank`-сессии («New session») не прячутся никогда — иначе
-черновик пропал бы без единого способа его вернуть.
+The rules are rebuilt on every group change (`groupsStore.subscribe`) and on
+every `workspaces.list` update; sessions that are not in the destination
+workspace are not hidden. The rules cover both **favorite** sessions and
+sessions assigned to a group; `blank` sessions ("New session") are never
+hidden — otherwise a draft would disappear with no way to bring it back.
 
-## 8. Грабли (проверено вживую)
+## 8. Pitfalls (verified live)
 
-1. **Кнопка в полосе строки не видна программному клику.** Полоса
-   `display:none` до наведения, её `getBoundingClientRect()` — нули. В живом
-   браузере человек сначала наводится, поэтому якорь берётся по кнопке, а при
-   нулевом прямоугольнике — по строке сессии.
-2. **Клик правой половины не должен трогать кнопки.** Проверено: меню
-   воркспейса и «новая сессия» открываются как раньше, панель при этом не
-   переключается — перехват отбрасывает клики по `button` и по `[data-pod-ui]`.
-3. **`Esc` в поле ввода не должен закрывать панель.** Обработчик панели висит
-   на `document` в **bubble**-фазе (а не в capture): React вешает свои
-   слушатели на корневой контейнер тоже в bubble, поэтому обработчик поля
-   успевает сделать `stopPropagation()` и `preventDefault()` раньше, чем
-   событие дойдёт до `document`. Проверено вживую: Esc в форме создания и в
-   переименовании отменяет правку и оставляет панель, Esc вне полей — закрывает.
-4. **Панель не должна закрываться на pointerdown по строке воркспейса** —
-   иначе toggle сработает дважды (закрытие по outside + открытие по клику).
-5. **Ключ Ungrouped пустой.** `workspace:` — не воркспейс, правую половину
-   обрабатывать нечего.
-6. **`localStorage` привязан к origin — и это ровно тот баг, который чинила
-   версия с документом на хосте (§5d).** Симптом: открыл GUI по другому адресу
-   того же сервера (`127.0.0.1` вместо `localhost`, tailnet-имя вместо
-   loopback, другой браузер) — сессии на месте, группы исчезли, состояние
-   «сбросилось». Причина не в плагине: у каждого origin своё хранилище.
-   Проверено вживую: две вкладки одного сервера на `127.0.0.1:3080` и
-   `localhost:3080` до правки показывали разные наборы групп, после — один и
-   тот же документ хоста (а `localStorage` каждой вкладки остаётся её кэшем).
-   Одноразовый инстанс со своим `DSH_HOME` по-прежнему видит пустое состояние:
-   у него свой хост, и это правильно.
-7. **Иконки `ui-primitives` не импортируются** (см. AGENTS.md): размерные
-   варианты переименовываются, `undefined` в позиции типа элемента молча
-   роняет запись слота. Все глифы — свои SVG.
-8. **`autoFocus` + закрытие по `scroll` = мигание.** Симптом человека: «панель
-   появляется на долю секунды и пропадает». Причина: поле фильтра получало
-   автофокус, браузер прокручивал контейнер к нему, а capture-обработчик
-   `scroll` закрывал поповер. Воспроизведено вживую: достаточно послать
-   `scroll` на сайдбар при открытом поповере. Исправление — `preventScroll` и
-   пересчёт положения вместо закрытия (проверено: реальная прокрутка списка
-   сессий на 40px оставляет поповер открытым).
-9. **Портал всплывает по React-дереву, а не по DOM.** Поповер живёт в
-   `document.body`, но его события идут через `SendToGroupButton` → строку
-   сессии, у которой `onClick` открывает чат. Поэтому на корне поповера стоит
-   `stopPropagation`: выбор группы не должен заодно переключать беседу.
-10. **Даты создания в списке сессий нет.** `SessionSummary` из `sessions.list`
-    отдаёт только `updatedAt`; `createdAt` есть лишь в заголовке сессии на
-    проводе, то есть его пришлось бы спрашивать отдельно про каждую сессию.
-    Поэтому реестр `seen`: момент, когда сессия впервые появилась в списке при
-    открытой странице (её `updatedAt` тогда и есть создание). Пишутся только
-    сессии не старше 60 секунд от старта страницы — иначе «по созданию»
-    превратилось бы в копию «по изменению» и раздуло localStorage сотнями
-    записей (проверено: реестр остаётся пустым на существующей библиотеке).
-    Для старых сессий `createdFor` честно падает обратно на `updatedAt`, а
-    если ядро когда-нибудь начнёт отдавать `createdAt` — возьмёт его первым.
-11. **Pin — свойство группы, а не сессии.** Иначе перенесённая в другую группу
-    сессия висела бы сверху чужого списка. Списки закреплений чистятся на
-    каждом переходе (`assignToGroup`, `setFavoriteIn`, `clearAssignment`,
-    `removeGroupIn`, `pruneMoved`), а нормализация выбрасывает id, которых нет
-    среди участников.
-12. **Избранное и группа взаимоисключающие.** Флаг «в избранном» рядом с
-    назначением показал бы сессию дважды — и в карточке группы, и сверху.
-    Поэтому звезда снимает назначение, отправка в группу снимает звезду, а
-    нормализация при обеих ссылках оставляет назначение.
-13. **Порядок группы нельзя хранить в самой группе.** Запись воркспейса
-    пересобирают все операции (`entryOf`), и поле в группе терялось бы при
-    первом же переименовании. Поэтому `sorts` — отдельная карта состояния,
-    ключ `workspaceId\u0000groupId`; воркспейс-операции её просто переносят.
-14. **Панель закрывалась на pointerdown по строке сессии.** Симптом человека:
-    «начинаю тащить сессию — панель групп исчезает». Причина: закрытие по
-    клику вне панели висело на `pointerdown`, а перетаскивание начинается
-    именно с него, так что панель размонтировалась до первого `dragover`.
-    Исправление: pointerdown по строке сессии игнорируется, панель закрывает
-    `click` по ней (перетаскивание клика не порождает). Проверено вживую:
-    pointerdown по строке — панель на месте; click по ней — закрылась.
-15. **`dataTransfer` в `dragover` пуст, и это норма.** Браузер отдаёт данные
-    только в `drop`, поэтому пригодность броска нельзя узнать по payload.
-    Отсюда `dragSessionStore`, наполняемый в `dragstart` (capture на
-    `document`): без него подсветка «можно/нельзя» появлялась бы только в
-    момент броска. Проверено вживую синтетическими `DragEvent` (реальный жест
-    перетаскивания из JS не воспроизводится): `dragstart` по строке →
-    подсветка и `dropEffect`-решение → `drop` → назначение в группу и запись в
-    `localStorage`; `dragstart` по строке воркспейса → панель в режим «тащат
-    сессию» не входит и бросок ничего не меняет.
-16. **«После создания группы ей нельзя изменить цвет».** Механика была цела
-    (`setGroupColorIn` → `paintGroup` → `localStorage`), ломалась доступность:
-    палитру открывала точка 9×9 в шапке — без подписи, без hover-фона, у
-    группы без цвета и вовсе прозрачная. Человек читал её как индикатор и
-    искал цвет в полосе действий карточки, где были только карандаш и корзина.
-    Первое исправление дало **две** кнопки на одну `togglePalette` — кружок
-    16×16 и каплю в полосе действий; но два входа на одно действие оказались
-    своим граблем: человек спрашивал, какая кнопка «настоящая», и сообщал о
-    дубле. Итог (2026-11-09): вход один — кружок 16×16 с 10-пиксельным кружком
-    внутри (пустой — пунктирный), он же и показывает цвет; `DropletGlyph` из
-    кода удалён, полоса действий несёт только переименование и удаление.
-    Палитра подписана «Цвет группы» / «Цвет подгруппы». Проверено вживую
-    (свежая страница после правки): кружок → палитра с 9 свотчами и подписью,
-    повторный клик закрывает; в полосе действий ровно две кнопки
-    (`Rename group`, `Delete group` и то же у подгруппы), капли нет.
-17. **Вложенная карточка ломает перестановку групп.** Перетаскивание групп
-    считает середины `[data-pod-group]` внутри `.pod-list` и по ним выбирает
-    индекс вставки. Карточка подгруппы с этим же атрибутом попала бы в список,
-    и `moveGroupIn` получил бы сдвинутый индекс — группа встала бы не туда.
-    Поэтому у подгруппы атрибут не ставится (`pod-subgroup` + `data-pod-subgroup`
-    вместо него), а шапка группы перерисовывается так, что индексы остаются
-    индексами массива `groups`. Обратная сторона того же правила: грip
-    подгруппы (`pod-grip-sub`, 8×16, а цель захвата шире — невидимый
-    `::before` на 9px влево и вправо, ≈26×16: узкие точки ловить курсором
-    тяжело; справа накладка уходит под кружок цвета, и клики остаются у него)
-    работает по `beginSubDrag`, который
-    считает середины **только** `[data-pod-subgroup]` внутри карточки родителя,
-    двигает массив `children` через `moveSubgroupIn` и рисует линию вставки
-    своим атрибутом `data-sub-drop` (`data-drop` занят группами). Проверено
-    вживую: два перетаскивания в разные стороны не меняют ничего, кроме своего
-    массива; «бросить на себя» — no-op.
-    Группы `G`, `H`, `I`, у `G` подгруппа внутри: перетаскивание `G` за грip на
-    последнее место даёт порядок `H, I, G`, подгруппа остаётся внутри `G`, DOM
-    совпадает с `localStorage`. Подгруппы `IQ, asd, cs, as`: грip `as` наверх —
-    `as, IQ, asd, cs`, `data-sub-drop` встаёт только у подгрупп, у карточек
-    групп `data-drop` не появляется; стрелки на грipе дают тот же сдвиг и
-    возвращают порядок. После всех проверок документ на хосте совпадает с
-    исходным порядком (rev 146 на момент проверки).
-18. **Один id — одно место.** `assignments` хранит `sessionId → nodeId`, а
-    `pinned`/`sorts` — карты по `nodeId`; пути до узла (родитель/ребёнок) в
-    ключах нет. Значит id подгруппы обязан быть уникальным на всю запись, а не
-    только внутри своей группы: `addSubgroupIn` отказывает занятому id,
-    нормализация выбрасывает дубли (в том числе «подгруппа с id группы»).
-    Иначе удаление узла и `findNode` попали бы не в ту ветку.
-19. **Пятое поле записи воркспейса легко потерять.** `entryOf` собирает запись
-    `{groups, assignments, favorites, pinned, notes}`; каждая операция
-    (`renameNodeIn`, `setNodeColorIn`, `addGroup`, `moveGroupIn`,
-    `togglePinIn`, …) пересобирает её целиком. Забытый аргумент `notes`
-    означал бы пустую карту и молчаливое стирание заметок при первом же
-    переименовании группы — поэтому все вызовы передают `entry.notes`, а
-    тест «заметка переживает операции с узлами и соседями» проходит по всем
-    операциям сразу. Проверено вживую: заметка на месте после смены имени
-    группы, цвета и перезагрузки страницы.
-20. **Заметка уезжает вместе с назначением — и это намеренно.** Заметка
-    привязана к сессии, но показывается только в группе; если строку убрать
-    из группы (крестик), отправить в избранное или удалить её группу, текст
-    удаляется вместе с назначением. Иначе в `localStorage` оставался бы текст,
-    который негде увидеть и нечем удалить (сессия уже в обычном списке, где
-    кнопки заметки нет). Перенос в **другую** группу — не уход: назначение
-    остаётся, заметка переезжает с сессией.
-21. **Лист воркспейсов собирается из живого `workspaces.list`, а не из ключей
-    состояния.** В `state.workspaces` запись переживает удаление воркспейса:
-    показать её строкой в листе — значит вести человека в панель с надписью
-    «Этого воркспейса больше нет». Поэтому источник — снимок сервиса, а
-    `workspaceChoices` отбрасывает пустой `workspaceId` (служебная корзина
-    Ungrouped).
-22. **Esc из листа обязан гаситься в capture-фазе.** `useEscapeToClose`
-    слушает bubble на `document` — тот же приём, что спасает Esc внутри поля
-    переименования. Обработчик листа висит на `document` в capture и делает
-    `stopPropagation`, иначе первый Esc закрывал бы панель вместе с листом.
-    Проверено вживую: Esc закрыл лист, панель осталась.
-23. **«Сплошной токен темы» — не сплошной.** `--dsw-specific-sidebar-fill` в
-    теме это `rgba(13,18,19,.28)`, `--dsw-alias-bg-base` — `rgba(15,20,21,.62)`,
-    и только `--dsw-alias-bg-layer-1` (`#181e1f`) опаковый. Штатный сайдбар
-    полупрозрачен намеренно (под ним фон приложения), наша панель лежит над
-    **чатом**, и тот же фон давал просвечивающий текст. После правки
-    `getComputedStyle(panel).backgroundColor` = `rgb(24,30,31)` (альфа 1) на
-    100%, а на 50/30% — `color(srgb … / 0.5|0.3)` плюс `backdrop-filter:
-    blur(12px) saturate(1.1)`: чат видно размытым, подписи читаются.
-    Проверено вживую на 100%, 50% и 30% (скриншоты в README-сценарии).
+1. **The button in the row strip is invisible to a programmatic click.** The
+   strip is `display:none` until hover, and its `getBoundingClientRect()` is
+   zeros. In a live browser a person hovers first, so the anchor is taken from
+   the button and, when the rectangle is zero, from the session row.
+2. **A click on the right half must not touch buttons.** Verified: the workspace
+   menu and "new session" open as before, and the panel does not toggle at the
+   same time — the interception drops clicks on `button` and on `[data-pod-ui]`.
+3. **`Esc` in an input must not close the panel.** The panel handler hangs on
+   `document` in the **bubble** phase (not capture): React hangs its listeners
+   on the root container in bubble too, so the field handler manages to call
+   `stopPropagation()` and `preventDefault()` before the event reaches
+   `document`. Verified live: Esc in the creation form and in renaming cancels
+   the edit and leaves the panel in place, Esc outside fields closes it.
+4. **The panel must not close on pointerdown over a workspace row** — otherwise
+   the toggle fires twice (closing on outside + opening on click).
+5. **The Ungrouped key is empty.** `workspace:` is not a workspace, so there is
+   nothing to handle on the right half.
+6. **`localStorage` is bound to the origin — and that is exactly the bug the
+   version with a host document fixed (§5d).** Symptom: open the GUI at another
+   address of the same server (`127.0.0.1` instead of `localhost`, a tailnet
+   name instead of loopback, another browser) — the sessions are there, the
+   groups are gone, the state "reset". The cause is not in the plugin: every
+   origin has its own store. Verified live: two tabs of one server at
+   `127.0.0.1:3080` and `localhost:3080` showed different sets of groups before
+   the fix, and after it the same host document (while each tab's `localStorage`
+   remains its cache). A one-off instance with its own `DSH_HOME` still sees an
+   empty state: it has its own host, and that is correct.
+7. **`ui-primitives` icons are not imported** (see AGENTS.md): the size variants
+   are renamed, and an `undefined` in the element-type position silently drops
+   the slot record. All glyphs are our own SVG.
+8. **`autoFocus` + closing on `scroll` = blinking.** The report, word for word:
+   "the panel appears for a fraction of a second and disappears". Cause: the
+   filter field got autofocus, the browser scrolled the container towards it,
+   and the capture `scroll` handler closed the popover. Reproduced live: it is
+   enough to send `scroll` to the sidebar with the popover open. The fix is
+   `preventScroll` and a position recompute instead of closing (verified: a real
+   40px scroll of the session list leaves the popover open).
+9. **A portal bubbles along the React tree, not the DOM.** The popover lives in
+   `document.body`, but its events go through `SendToGroupButton` → the session
+   row, whose `onClick` opens the chat. That is why `stopPropagation` sits on
+   the popover root: choosing a group must not switch the conversation as well.
+10. **There is no creation date in the session list.** `SessionSummary` from
+    `sessions.list` gives only `updatedAt`; `createdAt` exists only in the
+    session header on the wire, that is it would have to be asked for separately
+    for every session. Hence the `seen` registry: the moment a session first
+    appeared in the list with the page open (its `updatedAt` is then the
+    creation time). Only sessions no older than 60 seconds from page start are
+    written — otherwise "by creation" would turn into a copy of "by change" and
+    bloat localStorage with hundreds of records (verified: the registry stays
+    empty on an existing library). For old sessions `createdFor` honestly falls
+    back to `updatedAt`, and if the core ever starts giving `createdAt` — it
+    will take that first.
+11. **Pin is a property of the group, not of the session.** Otherwise a session
+    moved to another group would hang at the top of someone else's list. The pin
+    lists are cleaned on every transition (`assignToGroup`, `setFavoriteIn`,
+    `clearAssignment`, `removeGroupIn`, `pruneMoved`), and normalisation throws
+    out ids that are not among the participants.
+12. **Favorites and a group are mutually exclusive.** An "in favorites" flag
+    next to an assignment would show the session twice — both in the group card
+    and at the top. That is why the star removes the assignment, sending to a
+    group removes the star, and normalisation keeps the assignment when both
+    references are present.
+13. **A group's order cannot be stored in the group itself.** The workspace
+    record is rebuilt by every operation (`entryOf`), so a field in the group
+    would be lost at the first rename. Hence `sorts` is a separate state map,
+    key `workspaceId\u0000groupId`; workspace operations simply carry it over.
+14. **The panel closed on pointerdown over a session row.** The report, word for
+    word: "I start dragging a session — the groups panel disappears". Cause:
+    closing on a click outside the panel hung on `pointerdown`, and a drag
+    starts with exactly that, so the panel unmounted before the first `dragover`.
+    The fix: pointerdown over a session row is ignored, the panel is closed by a
+    `click` on it (a drag does not produce a click). Verified live: pointerdown
+    over the row — the panel stays; click on it — it closed.
+15. **`dataTransfer` is empty in `dragover`, and that is normal.** The browser
+    gives data only in `drop`, so the suitability of a drop cannot be learned
+    from the payload. Hence `dragSessionStore`, filled in `dragstart` (capture on
+    `document`): without it the "allowed/not allowed" highlight would appear
+    only at the moment of the drop. Verified live with synthetic `DragEvent`s (a
+    real drag gesture cannot be reproduced from JS): `dragstart` over a row →
+    highlight and the `dropEffect` decision → `drop` → assignment to the group
+    and a write to `localStorage`; `dragstart` over a workspace row → the panel
+    does not enter "a session is being dragged" mode and the drop changes
+    nothing.
+16. **"After a group is created its colour cannot be changed".** The mechanics
+    were intact (`setGroupColorIn` → `paintGroup` → `localStorage`);
+    accessibility was broken: the palette was opened by a 9×9 dot in the header
+    — unlabelled, without a hover background, and completely transparent for a
+    group without a colour. A person read it as an indicator and looked for the
+    colour in the card's action strip, where there were only a pencil and a bin.
+    The first fix produced **two** buttons for one `togglePalette` — a 16×16
+    circle and a droplet in the action strip; but two entries for one action
+    turned out to be a pitfall of its own: the person asked which button was
+    "the real one" and reported a duplicate. The outcome (2026-11-09): one entry
+    — a 16×16 circle with a 10-pixel circle inside (dashed when empty), which
+    also shows the colour; `DropletGlyph` is removed from the code, and the
+    action strip carries only renaming and deletion. The palette is labelled
+    `Group colour` / `Subgroup colour`. Verified live (a fresh page after the
+    fix): circle → a palette with 9 swatches and a label, a second click closes
+    it; the action strip has exactly two buttons (`Rename group`,
+    `Delete group` and the same for a subgroup), no droplet.
+17. **A nested card breaks group reordering.** Group dragging computes the
+    midpoints of `[data-pod-group]` inside `.pod-list` and picks the insertion
+    index from them. A subgroup card with the same attribute would get into the
+    list, and `moveGroupIn` would receive a shifted index — the group would land
+    in the wrong place. That is why the attribute is not set on a subgroup
+    (`pod-subgroup` + `data-pod-subgroup` instead), and the group header is
+    redrawn so that the indices remain indices of the `groups` array. The other
+    side of the same rule: the subgroup grip (`pod-grip-sub`, 8×16, while the
+    grab target is wider — an invisible `::before` of 9px left and right,
+    ≈26×16: narrow dots are hard to catch with the cursor; on the right the
+    overlay goes under the colour circle, and the clicks stay with it) works
+    through `beginSubDrag`, which computes the midpoints of **only**
+    `[data-pod-subgroup]` inside the parent card, moves the `children` array
+    through `moveSubgroupIn`, and draws the insertion line with its own
+    attribute `data-sub-drop` (`data-drop` is taken by groups). Verified live:
+    two drags in different directions change nothing but their own array;
+    "dropping onto itself" is a no-op.
+    Groups `G`, `H`, `I`, with a subgroup inside `G`: dragging `G` by the grip
+    to the last place gives the order `H, I, G`, the subgroup stays inside `G`,
+    the DOM matches `localStorage`. Subgroups `IQ, asd, cs, as`: the grip of `as`
+    to the top — `as, IQ, asd, cs`, `data-sub-drop` appears only on subgroups,
+    `data-drop` does not appear on group cards; the arrows on the grip give the
+    same shift and return the order. After all the checks the host document
+    matches the original order (rev 146 at the time of the check).
+18. **One id — one place.** `assignments` stores `sessionId → nodeId`, while
+    `pinned`/`sorts` are maps by `nodeId`; there is no path to the node
+    (parent/child) in the keys. So a subgroup id must be unique across the whole
+    record, not only inside its own group: `addSubgroupIn` refuses a taken id,
+    and normalisation throws out duplicates (including "a subgroup with the id
+    of a group"). Otherwise node deletion and `findNode` would hit the wrong
+    branch.
+19. **The fifth field of the workspace record is easy to lose.** `entryOf`
+    assembles the record `{groups, assignments, favorites, pinned, notes}`;
+    every operation (`renameNodeIn`, `setNodeColorIn`, `addGroup`, `moveGroupIn`,
+    `togglePinIn`, …) rebuilds it whole. A forgotten `notes` argument would mean
+    an empty map and silent erasure of notes at the first group rename — that is
+    why every call passes `entry.notes`, and the test "a note survives
+    operations on nodes and neighbours" runs over all operations at once.
+    Verified live: the note is in place after renaming a group, changing its
+    colour and reloading the page.
+20. **A note leaves together with the assignment — deliberately.** The note is
+    bound to the session but shown only in a group; if the row is removed from
+    the group (the cross), sent to favorites or its group is deleted, the text
+    is deleted together with the assignment. Otherwise `localStorage` would keep
+    a text with nowhere to be seen and nothing to delete it with (the session is
+    already in the ordinary list, where there is no note button). Moving to
+    **another** group is not leaving: the assignment stays, and the note moves
+    with the session.
+21. **The workspace sheet is assembled from the live `workspaces.list`, not from
+    state keys.** In `state.workspaces` a record outlives the deletion of the
+    workspace: showing it as a row in the sheet would mean leading the person
+    into a panel reading `This workspace no longer exists`. That is why the
+    source is the service snapshot, and `workspaceChoices` drops the empty
+    `workspaceId` (the Ungrouped service bin).
+22. **Esc from the sheet must be swallowed in the capture phase.**
+    `useEscapeToClose` listens in bubble on `document` — the same device that
+    saves Esc inside the rename field. The sheet handler hangs on `document` in
+    capture and calls `stopPropagation`, otherwise the first Esc would close the
+    panel together with the sheet. Verified live: Esc closed the sheet, the panel
+    stayed.
+23. **A "solid theme token" is not solid.** `--dsw-specific-sidebar-fill` in the
+    theme is `rgba(13,18,19,.28)`, `--dsw-alias-bg-base` is `rgba(15,20,21,.62)`,
+    and only `--dsw-alias-bg-layer-1` (`#181e1f`) is opaque. The standard
+    sidebar is translucent on purpose (the application background shows under
+    it); our panel lies over the **chat**, and the same background gave
+    see-through text. After the fix `getComputedStyle(panel).backgroundColor` =
+    `rgb(24,30,31)` (alpha 1) at 100%, and at 50/30% — `color(srgb … / 0.5|0.3)`
+    plus `backdrop-filter: blur(12px) saturate(1.1)`: the chat is visible
+    blurred, the captions read. Verified live at 100%, 50% and 30% (screenshots
+    in the README scenario).
 
-24. **Настройки в двух местах обязаны быть одним компонентом.**
-    Соблазн нарисовать в поповере «свои» настройки рядом с карточкой
-    `plugins.row.config` кончается тем, что ползунок появляется в двух местах,
-    а диапазон/подсказка/сброс расходятся при первой правке. Поэтому оба входа
-    рендерят `SettingsPage`, и различается только оболочка; тест проверяет
-    одинаковую разметку ползунка в обеих проекциях.
-25. **Поповер не должен закрывать панель.** Кнопка и сам поповер помечены
-    `data-pod-ui`: `useOutsideToClose` пропускает такие клики. А `Esc` из
-    поповера обрабатывается тем же `useSheetDismiss` в capture-фазе — иначе
-    bubble-обработчик панели закрыл бы её вместе с настройками.
-    Проверено вживую: клик внутри панели мимо поповера закрыл только поповер.
-26. **Токен меню тоже прозрачный.** `--dsw-specific-menu` =
-    `rgba(15,20,21,.95)`: поповер настроек лежит над панелью, и на 5% сквозь
-    него видно подписи панели. Это осознанно — тем же токеном живёт лист
-    воркспейсов, и 95% читается как сплошной фон; для панели (§9) такой
-    роскоши нет, потому что под ней чат.
-27. **Видимая иконка — не цель захвата.** Грip подгруппы шириной 8px ловится
-    курсором плохо («сложно схватиться, он узкий»). Расширять саму иконку не
-    надо: цель увеличивается невидимой накладкой (`pod-grip-sub::before`),
-    которая остаётся частью того же элемента — `pointerdown` по ней приходит
-    на грip, `event.currentTarget` верен, и `beginSubDrag` не меняется.
-    Накладка растёт на 9px в обе стороны, но там, где она налезает на чужой
-    кликабельный элемент, приоритет остаётся у него: справа через 4px зазора
-    начинается кружок цвета, и `.pod-group-head .pod-dot{position:relative;
-    z-index:1}` держит весь кружок своим (иначе палитра открывалась бы только
-    с его правой половины). Проверено `elementFromPoint`: грip от −9 до +11,
-    с +12 — кружок; `pointerdown` в зазоре справа (x+10) стартует
-    перестановку, клик по левому краю кружка (x+13) открывает палитру.
-28. **Двойной клик по имени дублировал переименование — и занимал жест.**
-    Переименование уже было кнопкой-карандашом в полосе действий, а второй
-    вход (двойной клик по имени) не добавлял ничего, зато делал сам клик по
-    имени бессмысленным: свернуть карточку было нечем вовсе. Урок тот же, что
-    у капли в палитре (грабли 16): один вход на действие, а освободившийся жест
-    отдаётся тому, чего раньше не было. Поэтому `onDoubleClick` из `renderName`
-    удалён целиком (проверяется тестом: `onDoubleClick` нет ни в одном
-    обработчике), клик по имени сворачивает и разворачивает, а шеврон — только
-    индикатор: он `aria-hidden` и лежит внутри имени, иначе получилась бы
-    третья цель (`toggleCollapsed`) рядом с первой.
-29. **Поле состояния верхнего уровня теряется от любой правки.** Состояние
-    собирали литералом `{v: 1, workspaces, settings, seen, sorts}` в шести
-    местах (`withWorkspace`, `setGroupSortIn`, `pruneMoved`,
-    `setSidebarOpacity`, `rememberSeen`, `withoutNodeKeys`). Добавив шестое
-    поле `collapsed`, любая правка — даже смена имени группы — выбросила бы
-    карту свёрнутости, а положиться на «не забыть в шести местах» нельзя: тем
-    же способом уже теряли `notes`. Все шесть мест теперь собирают копию от
-    ТЕКУЩЕГО состояния (`withState(state, patch)`) и называют только то, что
-    меняют. Тест держит инвариант поведением: после каждой операции в состоянии
-    остаётся и `collapsed`, и заведомо незнакомое плагину поле `futureField`.
-30. **Кнопка из текста: двойной клик выделяет слово — и нажимает кнопку.**
-    Имя карточки одновременно кнопка (клик сворачивает) и текст (его копируют).
-    Соблазн `user-select:none` отнимает второе вместе с первым: выделить и
-    скопировать название становится нельзя. Правильная мера узкая — гасить
-    только двойной и тройной клик: `onMouseDown` с `event.detail > 1` делает
-    `preventDefault()`, а первый `mousedown` не отменяется, поэтому
-    hold-and-drag продолжает выделять. Проверено: `mousedown` с `detail: 1`
-    приходит с `defaultPrevented: false`, с `detail: 2, 3, 4` — `true`.
-    Обратная сторона: выделение и `click` идут одним жестом, поэтому клик при
-    непустом выделении карточку не переключает (`hasTextSelection()`), иначе
-    протяжка мышью по названию ещё и складывала бы карточку. Проверено:
-    выделенный текст + клик — `data-collapsed` не изменился, выделение на месте;
-    снятое выделение + клик — карточка переключилась.
+24. **Settings in two places must be one component.** The temptation to draw
+    "its own" settings in the popover next to the `plugins.row.config` card ends
+    with the slider appearing in two places while the range/hint/reset diverge
+    at the first edit. That is why both entries render `SettingsPage`, and only
+    the shell differs; the test checks identical slider markup in both
+    projections.
+25. **The popover must not close the panel.** The button and the popover itself
+    are marked `data-pod-ui`: `useOutsideToClose` skips such clicks. And `Esc`
+    from the popover is handled by the same `useSheetDismiss` in the capture
+    phase — otherwise the panel's bubble handler would close it together with
+    the settings. Verified live: a click inside the panel past the popover
+    closed only the popover.
+26. **The menu token is translucent too.** `--dsw-specific-menu` =
+    `rgba(15,20,21,.95)`: the settings popover lies over the panel, and at 5%
+    the panel's captions show through it. This is deliberate — the workspace
+    sheet lives on the same token, and 95% reads as a solid background; for the
+    panel (§9) there is no such luxury, because the chat is under it.
+27. **The visible icon is not the grab target.** A subgroup grip 8px wide is
+    badly caught by the cursor ("hard to grab, it is narrow"). There is no need
+    to widen the icon itself: the target is enlarged by an invisible overlay
+    (`pod-grip-sub::before`) that stays part of the same element — `pointerdown`
+    on it arrives at the grip, `event.currentTarget` is correct, and
+    `beginSubDrag` does not change. The overlay grows by 9px on each side, but
+    where it overlaps someone else's clickable element the priority stays with
+    that element: on the right, after a 4px gap, the colour circle begins, and
+    `.pod-group-head .pod-dot{position:relative; z-index:1}` keeps the whole
+    circle its own (otherwise the palette would open only from its right half).
+    Verified with `elementFromPoint`: the grip from −9 to +11, the circle from
+    +12; `pointerdown` in the gap on the right (x+10) starts the reorder, a
+    click on the left edge of the circle (x+13) opens the palette.
+28. **A double click on the name duplicated renaming — and occupied a gesture.**
+    Renaming was already a pencil button in the action strip, and the second
+    entry (a double click on the name) added nothing while making a click on the
+    name itself meaningless: there was no way to collapse the card at all. The
+    lesson is the same as with the droplet in the palette (pitfall 16): one entry
+    per action, and the freed gesture goes to what did not exist before. That is
+    why `onDoubleClick` is removed from `renderName` entirely (checked by a
+    test: there is no `onDoubleClick` in any handler), a click on the name
+    collapses and expands, and the chevron is only an indicator: it is
+    `aria-hidden` and lies inside the name, otherwise there would be a third
+    target (`toggleCollapsed`) next to the first.
+29. **A top-level state field is lost by any edit.** The state was assembled with
+    the literal `{v: 1, workspaces, settings, seen, sorts}` in six places
+    (`withWorkspace`, `setGroupSortIn`, `pruneMoved`, `setSidebarOpacity`,
+    `rememberSeen`, `withoutNodeKeys`). Adding the sixth field `collapsed` would
+    mean that any edit — even a group rename — throws away the collapsed map,
+    and one cannot rely on "do not forget in six places": `notes` was already
+    lost the same way. All six places now build a copy from the CURRENT
+    state (`withState(state, patch)`) and name only what they change. The test
+    holds the invariant behaviourally: after every operation the state keeps both
+    `collapsed` and a field `futureField` deliberately unknown to the plugin.
+30. **A button made of text: a double click selects a word — and presses the
+    button.** The card name is both a button (a click collapses) and text (which
+    is copied). The temptation of `user-select:none` takes the second away
+    together with the first: the title can no longer be selected and copied. The
+    right measure is narrow — swallow only double and triple clicks:
+    `onMouseDown` with `event.detail > 1` calls `preventDefault()`, while the
+    first `mousedown` is not cancelled, so hold-and-drag keeps selecting.
+    Verified: `mousedown` with `detail: 1` arrives with
+    `defaultPrevented: false`, with `detail: 2, 3, 4` — `true`. The other side:
+    selection and `click` come as one gesture, so a click with a non-empty
+    selection does not toggle the card (`hasTextSelection()`), otherwise a mouse
+    sweep across the title would also fold the card. Verified: selected text +
+    click — `data-collapsed` did not change, the selection is in place; cleared
+    selection + click — the card toggled.
 
-31. **Порядок групп — не порядок массива, и индекс броска это чувствует.**
-    `moveGroup` адресует позиции массива `groups`, а DOM-порядок в режимах
-    «по изменению»/«по созданию» другой: линия вставки по `getBoundingClientRect`
-    вернула бы чужой индекс, и карточка уехала бы не туда. Поэтому в этих двух
-    режимах грip выключен целиком (`.pod-grip[data-locked]`, `beginDrag` и
-    `moveByKeyboard` выходят по `groupSort`), а подсказка говорит, что вернуть
-    перестановку можно переключением на «Вручную». Сортировка ничего не пишет в
-    массив: обратное переключение даёт ровно прежний порядок (проверено вживую:
-    `manual → created → updated → manual` вернуло `science, LLM learning,
+31. **The group order is not the array order, and the drop index feels it.**
+    `moveGroup` addresses positions of the `groups` array, whereas the DOM order
+    in the modes
+    `updated` and `created` is different: an insertion line built from
+    `getBoundingClientRect` would return someone else's index, and the card would
+    land in the wrong place. That is why the grip is disabled outright in these
+    two modes (`.pod-grip[data-locked]`, `beginDrag` and `moveByKeyboard` bail out
+    on `groupSort`), and the tooltip says that reordering can be brought back by
+    switching to `Manual`. Sorting writes nothing into the array: switching back
+    gives exactly the previous order (checked live:
+    `manual → created → updated → manual` returned `science, LLM learning,
     ml-lab, ARCHIVE, cyber analysis, neuron-explorer`).
-32. **Общее меню ядра рендерится порталом в `body` — вне панели.** Кнопка
-    «ещё» в строке открывает штатный попап (`contextMenu.button`), но его DOM
-    лежит в `body`, и `useOutsideToClose` закрывал бы панель на первом же
-    `pointerdown` по пункту: действие выполнилось бы, а панели уже нет. Поэтому
-    клик внутри `[role="menu"]` исключён из закрытия. Проверено вживую:
-    `elementFromPoint` на пересечении меню и панели возвращает элемент меню
-    (портал `z-index: 1100`, панель — `1`), клик по «Copy Session ID» закрывает
-    меню, панель остаётся, тост ядра — на месте. Меню при этом собирается от
-    ВСЕХ плагинов: в живом профиле это `Favorite, Pin, Rename, Fork session,
+32. **The core's shared menu renders through a portal into `body` — outside the panel.**
+    The "more" button in a row opens the stock popup (`contextMenu.button`), but
+    its DOM lives in `body`, and `useOutsideToClose` would close the panel on the
+    very first `pointerdown` on an item: the action would run and the panel would
+    already be gone. That is why a click inside `[role="menu"]` is excluded from
+    closing. Checked live: `elementFromPoint` at the intersection of the menu and
+    the panel returns the menu element (the portal has `z-index: 1100`, the panel
+    has `1`), a click on `Copy Session ID` closes the menu while the panel stays,
+    and the core toast stays in place. The menu itself is assembled from ALL the
+    plugins: in the live profile that is `Favorite, Pin, Rename, Fork session,
     Copy Session ID, Open in, Move to workspace, Archive session, Delete
-    session` — ровно тот список, что у строки обычного сайдбара.
-33. **Стандартные пропсы root-скоупа приходят в запись слота, а не в
-    `inject`.** `useSessionStatus` и `renderFactorySlot` — часть стандартного
-    набора `shell.overlay` (root-скоуп), поэтому их не нужно объявлять ни в
-    `inject`, ни в `children`. Проверено по fiber-дереву живого приложения:
-    у `PodGroupsPanel` пропсы `workspaceId, translate, useSessionStatus,
-    renderFactorySlot`. Композиция без них — штатная ситуация (узкий профиль,
-    старый процесс), поэтому панель проверяет тип и рисует строки без точки и
-    без «ещё», а не падает; оба варианта закреплены тестами.
-34. **Кнопка меню невидима, пока строка не наведена — и её прямоугольник
-    нулевой.** Тот же случай, что грабли 1: синтетический клик по
-    `display:none` даёт точку `(0,0)`, и меню открывается в левом верхнем углу
-    окна. Для живой проверки кнопку делали видимой, а `rect` брали после
-    этого: меню встало под кнопкой (`x 568`, `y 221` при кнопке `568×199`).
-    Для человека проблемы нет: полоса появляется на hover, а попап считает
-    точку от `getBoundingClientRect` в момент клика.
-35. **Отказ «идёт работа» — не ошибка.** `uiWorkspace.archiveSession` без
-    `stopActivity` отвечает `WorkspaceArchiveError` с кодом
-    `workspace/session-active`; если показать это тостом, человек прочитает
-    «не удалось» и не узнает, что вопрос был про остановку. Панель различает
-    код (`archiveActivityOf`) и показывает блок подтверждения ровно как ядро;
-    всё остальное (сеть, права) — `pod-notice`. Проверено вживую на живой
-    сессии: первый клик «архивировать» заархивировал (работы не шло), строка
-    стала `data-archived="true"`, кнопка — «Разархивировать», повторный клик
-    вернул строку в нормальное состояние.
+    session` — exactly the list of an ordinary sidebar row.
+33. **The standard root-scope props arrive in the slot entry, not in `inject`.**
+    `useSessionStatus` and `renderFactorySlot` are part of the standard
+    `shell.overlay` set (root scope), so they need to be declared neither in
+    `inject` nor in `children`. Checked against the fiber tree of the live app:
+    `PodGroupsPanel` has the props `workspaceId, translate, useSessionStatus,
+    renderFactorySlot`. A composition without them is a normal situation (a
+    narrow profile, an old process), which is why the panel checks the type and
+    draws rows without the dot and without "more" instead of crashing; both
+    variants are pinned by tests.
+34. **The menu button is invisible until the row is hovered — and its rectangle
+    is zero-sized.** The same case as pitfall 1: a synthetic click on
+    `display:none` yields the point `(0,0)`, and the menu opens in the top left
+    corner of the window. For the live check the button was made visible and the
+    `rect` was taken after that: the menu sat under the button (`x 568`, `y 221`
+    with the button at `568×199`). For a person there is no problem: the strip
+    appears on hover, and the popup computes the point from
+    `getBoundingClientRect` at the moment of the click.
+35. **The "work is running" refusal is not an error.** `uiWorkspace.archiveSession`
+    without `stopActivity` answers `WorkspaceArchiveError` with the code
+    `workspace/session-active`; showing that as a toast would make a person read
+    "failed" and never learn that the question was about stopping. The panel
+    distinguishes the code (`archiveActivityOf`) and shows the confirmation block
+    exactly like the core; everything else (network, permissions) goes to
+    `pod-notice`. Checked live on a live session: the first "archive" click
+    archived it (no work was running), the row became `data-archived="true"`, the
+    button became `Unarchive`, and a second click returned the row to its normal
+    state.
 
-## 8a. Подгруппы: живая проверка
+## 8a. Subgroups: live check
 
-Сценарий, прогнанный на странице (синтетические `DragEvent` там, где жест
-мышью не воспроизводится, — реальные клики ставились для кнопок и палитры):
+The scenario run on the page (synthetic `DragEvent` where a mouse gesture cannot
+be reproduced; real clicks were dispatched for buttons and the palette):
 
-1. группа → «+ Подгруппа» → имя и цвет: карточка подгруппы появляется внутри
-   карточки группы с отступом, сдвиг по x виден (316 против 292 у группы);
-2. поповер «в группу» показывает `Favorites`, группу и подгруппу с
-   `data-depth="1"` и отступом 18px; выбор подгруппы уносит сессию в неё;
-3. бросок строки на карточку подгруппы: подсвечивается только она (у группы
-   `data-drop-session="false"` — вложенный `onDragOver` гасит всплывание),
-   `defaultPrevented: true`, назначение пишется в `localStorage`;
-4. бросок на шапку группы перевешивает сессию из подгруппы в саму группу:
-   назначение меняется на id группы, список подгруппы пустеет;
-5. цвет подгруппы: клик по кружку в шапке — палитра «Subgroup color» (та же,
-   что у группы; капли в полосе действий больше нет), выбор → линия и кружок
-   перекрашиваются, цвет группы не меняется;
-6. перезагрузка страницы: подгруппа, её цвет и её сессия на месте, чужая
-   строка по-прежнему спрятана;
-7. удаление группы двумя кликами: уходят и подгруппы, назначения, `pinned` и
-   `sorts`; сессия возвращается в обычный список.
+1. group → `+ Subgroup` → a name and a color: the subgroup card appears inside
+   the group card with an indent, and the x shift is visible (316 against 292 for
+   the group);
+2. the "into a group" popover shows `Favorites`, the group and the subgroup with
+   `data-depth="1"` and an 18px indent; picking the subgroup moves the session
+   into it;
+3. dropping a row onto the subgroup card: only that card is highlighted (the
+   group has `data-drop-session="false"` — the nested `onDragOver` stops
+   propagation), `defaultPrevented: true`, the assignment is written to
+   `localStorage`;
+4. dropping onto the group header carries the session from the subgroup into the
+   group itself: the assignment changes to the group id, the subgroup list
+   empties;
+5. subgroup color: a click on the dot in the header opens the `Subgroup color`
+   palette (the same one the group has; the droplet is gone from the action
+   strip), a pick repaints the line and the dot, the group color does not change;
+6. page reload: the subgroup, its color and its session are still there, a
+   foreign row is still hidden;
+7. deleting the group with two clicks: the subgroups, assignments, `pinned` and
+   `sorts` go with it; the session returns to the ordinary list.
 
-## 8a-1. Перестановка подгрупп: живая проверка (2026-11-09)
+## 8a-1. Reordering subgroups: live check (2026-11-09)
 
-Проверено на свежей странице (после правки `lib/client.js`), живой воркспейс
-`echo-assistant`, группа «LLM learning» с четырьмя подгруппами
-(`Interesting questions`, `asd`, `cs`, `as`); жест — pointer-события
-(`pointerdown` на грipе, `pointermove`/`pointerup` на `document`):
+Checked on a fresh page (after a change to `lib/client.js`), live workspace `example`, group "LLM learning" with four subgroups
+(`Interesting questions`, `asd`, `cs`, `as`); the gesture is pointer events
+(`pointerdown` on the grip, `pointermove`/`pointerup` on `document`):
 
-1. в шапке каждой подгруппы есть грip `pod-grip pod-grip-sub` шириной 8px (у
-   группы — 10×20, у подгруппы — 8×16);
-2. `pointerdown` на грipе: у карточки `data-dragging="true"`, у грipa
+1. the header of every subgroup has a `pod-grip pod-grip-sub` grip 8px wide (for
+   a group it is 10×20, for a subgroup 8×16);
+2. `pointerdown` on the grip: the card gets `data-dragging="true"`, the grip gets
    `data-active="true"`, `opacity: 0.55`;
-3. `pointermove` к первому месту: `data-sub-drop="before"` появляется у
-   первой подгруппы, у карточек групп `data-drop` нет, у карточки группы
-   `outline: none` — перестановка групп не включилась;
-4. `pointerup`: порядок `as, IQ, asd, cs`, документ на хосте обновился тем же
-   порядком (`rev` вырос, `children` в `state.json` совпал с DOM);
-5. обратный бросок вниз возвращает исходный порядок — «бросить на себя» и
-   «на то же место» ничего не меняют;
-6. стрелки на грipе: `ArrowDown` у первой подгруппы → `asd, IQ, cs, as`,
-   `ArrowUp` у той же → исходный порядок (клавиатура идёт тем же
-   `moveSubgroupIn`);
-7. перестановка групп при этом цела: `LLM learning` за грip вверх →
-   `LLM learning, science, ARCHIVE`, обратный бросок возвращает
-   `science, LLM learning, ARCHIVE`, подгруппы едут внутри своей карточки;
-8. в полосе действий и у группы, и у подгруппы ровно две кнопки
-   (`Rename …`, `Delete …`); палитра открывается только кружком в шапке
-   (9 свотчей + «No color»), повторный клик её закрывает. После всех проверок
-   состояние хоста совпадает с исходным: `rev 146`, группа `LLM learning`
-   держит `Interesting questions, asd, cs, as`.
+3. `pointermove` to the first position: `data-sub-drop="before"` appears on the
+   first subgroup, group cards have no `data-drop`, the group card has
+   `outline: none` — group reordering did not engage;
+4. `pointerup`: the order is `as, IQ, asd, cs`, the host document updated with
+   the same order (`rev` grew, `children` in `state.json` matched the DOM);
+5. dropping back downwards restores the original order — "dropping onto itself"
+   and "onto the same place" change nothing;
+6. arrows on the grip: `ArrowDown` on the first subgroup → `asd, IQ, cs, as`,
+   `ArrowUp` on the same one → the original order (the keyboard goes through the
+   same `moveSubgroupIn`);
+7. group reordering is intact meanwhile: `LLM learning` by its grip upwards →
+   `LLM learning, science, ARCHIVE`, dropping back returns
+   `science, LLM learning, ARCHIVE`, the subgroups travel inside their own card;
+8. in the action strip both the group and the subgroup have exactly two buttons
+   (`Rename …`, `Delete …`); the palette opens only from the dot in the header
+   (9 swatches + `No color`), a second click closes it. After all the checks the
+   host state matches the original: `rev 146`, the `LLM learning` group holds
+   `Interesting questions, asd, cs, as`.
 
-Область захвата (третья итерация той же правки, 2026-11-09; грip 8×16 при
-`position: relative`, накладка `left:-9px; right:-9px`):
+The hit area (the third iteration of the same change, 2026-11-09; the grip is
+8×16 with `position: relative`, the overlay `left:-9px; right:-9px`):
 
-9. `document.elementFromPoint` по горизонтали от левого края грipa (x)
-   возвращает сам `SPAN.pod-grip.pod-grip-sub` на смещениях от −9 до +11, а с
-   +12 — уже кружок цвета (`pod-dot`): слева 9px чистого поля, справа 8px
-   грipa плюс 4px зазора, дальше приоритет у кружка;
-10. `pointerdown` точкой на 6px левее видимых точек и точкой в зазоре справа
-    (x+10) одинаково стартует перестановку (у карточки `data-dragging="true"`,
-    у грipa `data-active="true"` и `opacity: 1`), `pointerup` без движения
-    ничего не переставляет — порядок прежний;
-11. правая граница не отнимает кликов у цвета: клик по левому краю кружка
-    (`x+13`, 1px внутри `pod-dot`) открывает палитру — 9 свотчей и
-    `data-menu="true"`, повторный клик закрывает; перетаскивания при этом не
-    начинается (`data-dragging` отсутствует).
+9. `document.elementFromPoint` horizontally from the left edge of the grip (x)
+   returns `SPAN.pod-grip.pod-grip-sub` itself at offsets from −9 to +11, and
+   from +12 on it is already the color dot (`pod-dot`): 9px of empty space on the
+   left, on the right 8px of grip plus a 4px gap, beyond that the dot wins;
+10. `pointerdown` at a point 6px left of the visible dots and at a point in the
+    gap on the right (x+10) start the reorder alike (the card gets
+    `data-dragging="true"`, the grip `data-active="true"` and `opacity: 1`), a
+    `pointerup` without movement reorders nothing — the order is unchanged;
+11. the right border does not take clicks away from the color: a click on the
+    left edge of the dot (`x+13`, 1px inside `pod-dot`) opens the palette — 9
+    swatches and `data-menu="true"`, a second click closes it; no dragging starts
+    meanwhile (`data-dragging` is absent).
 
-## 8a-2. Свёрнутые карточки: живая проверка (2026-11-09)
+## 8a-2. Collapsed cards: live check (2026-11-09)
 
-Проверено на свежей странице, живой воркспейс `echo-assistant`, группы
-`science`, `LLM learning` (четыре подгруппы), `ARCHIVE`; документ хоста до
-проверки `rev 196`, после — `rev 208` и `collapsed: {}` (всё развёрнуто):
+Checked on a fresh page, live workspace `example`, the groups `science`,
+`LLM learning` (four subgroups), `ARCHIVE`; the host document was `rev 196`
+before the check and `rev 208` with `collapsed: {}` (everything expanded) after
+it:
 
-1. имя в шапке — кнопка: `role="button"`, `tabIndex=0`, есть `aria-expanded`,
-   `aria-label` = `Collapse: LLM learning` (у свёрнутой — `Expand: …`),
-   `title` по-прежнему полное имя;
-2. клик по имени сворачивает: `data-collapsed="true"`, `aria-expanded="false"`,
-   подгруппы исчезают из DOM (4 → 0), кнопки «+ Подгруппа» нет, высота
-   карточки 300 → 36px — осталась шапка (грip, кружок, шеврон, порядок,
-   счётчик, действия);
-3. шеврон повёрнут: у свёрнутой `transform: matrix(0,-1,1,0,0,0)`
-   (`rotate(-90deg)`), у развёрнутой — `none`. Читать `transform` сразу после
-   клика бесполезно: переход `.12s` в фоновой вкладке стоит на старте и отдаёт
-   identity, поэтому поворот проверялся с `transition: none`;
-4. состояние ушло на хост: в `state.json` появился ключ
-   `<workspaceId>\u0000pg-mw8qve8p-3mulp3` → `true` (`rev` вырос до 197);
-5. **перезагрузка страницы** и повторное открытие панели: «LLM learning»
-   по-прежнему свёрнута (`data-collapsed="true"`,
-   `aria-label="Expand: LLM learning"`), хотя `localStorage` — только кэш;
-6. двойной клик по имени ничего не переименовывает: `.pod-rename` не
-   появляется, атрибута `ondblclick` у имени нет, состояние после пары кликов
-   прежнее (клик дважды читает одну и ту же карту);
-7. карандаш в полосе действий работает как раньше: поле `.pod-rename` с
-   `aria-label="Rename subgroup: asd"` и фокусом, `Esc` отменяет — имя и
-   свёрнутость не меняет;
-8. клавиатура: `Enter` на имени сворачивает и разворачивает (`Space` — то же
-   в коде, `event.key === ' '`);
-9. подгруппа сворачивается так же: высота 55 → 33px, «Пока нет сессий» уходит
-   из DOM, имя остаётся в своей шапке;
-10. свёрнутая карточка остаётся участником перестановки: `pointerdown` на её
-    грipе даёт `data-dragging="true"` и `opacity: 0.55`, `pointerup` без
-    движения порядок не меняет;
-11. после проверки все карточки развёрнуты, в документе снова `collapsed: {}`,
-    а группы, подгруппы, назначения и `sorts` — те же, что до неё.
+1. the name in the header is a button: `role="button"`, `tabIndex=0`,
+   `aria-expanded` is present, `aria-label` = `Collapse: LLM learning` (for a
+   collapsed one — `Expand: …`), `title` is still the full name;
+2. a click on the name collapses it: `data-collapsed="true"`,
+   `aria-expanded="false"`, the subgroups disappear from the DOM (4 → 0), there
+   is no `+ Subgroup` button, the card height goes 300 → 36px — the header
+   remains (grip, dot, chevron, order, counter, actions);
+3. the chevron is rotated: a collapsed card has
+   `transform: matrix(0,-1,1,0,0,0)` (`rotate(-90deg)`), an expanded one has
+   `none`. Reading `transform` right after the click is pointless: the `.12s`
+   transition in a background tab stalls at the start and reports identity, so
+   the rotation was checked with `transition: none`;
+4. the state reached the host: a key
+   `<workspaceId>\u0000pg-mw8qve8p-3mulp3` → `true` appeared in `state.json`
+   (`rev` grew to 197);
+5. **a page reload** and reopening the panel: "LLM learning" is still collapsed
+   (`data-collapsed="true"`, `aria-label="Expand: LLM learning"`), even though
+   `localStorage` is only a cache;
+6. a double click on the name renames nothing: `.pod-rename` does not appear, the
+   name has no `ondblclick` attribute, and the state after a couple of clicks is
+   still the same (a click reads the same map twice);
+7. the pencil in the action strip works as before: a `.pod-rename` field with
+   `aria-label="Rename subgroup: asd"` and focus, `Esc` cancels — the name and
+   the collapsed state do not change;
+8. keyboard: `Enter` on the name collapses and expands (`Space` does the same in
+   the code, `event.key === ' '`);
+9. a subgroup collapses the same way: the height goes 55 → 33px, `No sessions
+   yet` leaves the DOM, the name stays in its own header;
+10. a collapsed card still takes part in reordering: `pointerdown` on its grip
+    gives `data-dragging="true"` and `opacity: 0.55`, a `pointerup` without
+    movement does not change the order;
+11. after the check every card is expanded, the document has `collapsed: {}`
+    again, and the groups, subgroups, assignments and `sorts` are the same as
+    before it.
 
-## 8a-3. Выделение названия: живая проверка (2026-11-09)
+## 8a-3. Selecting the name: live check (2026-11-09)
 
-Проверено на свежей странице, имя группы `LLM learning` (развёрнута). Реальное
-выделение мышью синтетическими событиями не воспроизводится (браузер строит
-его только из доверенных событий), поэтому проверялись те две точки, на
-которых держится поведение — решение браузера о выделении и гард клика:
+Checked on a fresh page, the group name `LLM learning` (expanded). A real mouse
+selection cannot be reproduced with synthetic events (the browser builds it only
+from trusted events), so the two points the behavior rests on were checked — the
+browser's decision about the selection and the click guard:
 
-1. `mousedown` с `detail: 1` по имени: `defaultPrevented: false` — первый клик
-   не гасится, поэтому стандартное выделение (hold-and-drag) начинается как на
-   обычном тексте;
-2. `mousedown` с `detail: 2`, `3` и `4`: `defaultPrevented: true` — второй и
-   следующие клики отменены, слово (двойной) и абзац (тройной) не выделяются;
-3. выделение «LLM learning» + `click` по имени: карточка не переключилась
-   (`data-collapsed` остался `false`), выделение осталось на месте
-   (`window.getSelection()` = `LLM learning`) — протяжка мышью не сворачивает
-   карточку;
-4. выделение снято + `click`: карточка переключилась (`data-collapsed="true"`,
-   подгрупп в DOM 0), то есть обычный клик работает как раньше;
-5. в CSS у `.pod-name` нет `user-select: none` — выделение названия остаётся
-   возможным (тест это держит отдельной проверкой).
+1. `mousedown` with `detail: 1` on the name: `defaultPrevented: false` — the
+   first click is not suppressed, so the standard selection (hold-and-drag)
+   starts as on ordinary text;
+2. `mousedown` with `detail: 2`, `3` and `4`: `defaultPrevented: true` — the
+   second and the following clicks are cancelled, the word (double) and the
+   paragraph (triple) are not selected;
+3. a selection of "LLM learning" + a `click` on the name: the card did not
+   toggle (`data-collapsed` stayed `false`), the selection stayed in place
+   (`window.getSelection()` = `LLM learning`) — dragging the mouse does not
+   collapse the card;
+4. the selection is cleared + `click`: the card toggled
+   (`data-collapsed="true"`, 0 subgroups in the DOM), that is, an ordinary click
+   works as before;
+5. `.pod-name` has no `user-select: none` in the CSS — selecting the name remains
+   possible (the test holds this with a separate check).
 
-## 8a-4. Подгруппа над чатами: живая проверка (2026-11-10)
+## 8a-4. A subgroup above the chats: live check (2026-11-10)
 
-Проверено на свежей странице (после правки `lib/client.js` и перезагрузки),
-живой воркспейс `khan-engine`, группа «плагинная архитектура»: три свои сессии
-(блок чатов 74px высотой) и одна подгруппа `fav`, записанная до правки, — то
-есть с `chatsAt` по умолчанию `0`. Жест — pointer-события на грipе, как в
-8a-1; состояние сверялось с документом хоста через `GET /podgroups/state`.
+Checked on a fresh page (after a change to `lib/client.js` and a reload), live
+workspace `khan-engine`, group "plugin architecture": three sessions of its own
+(a chats block 74px high) and one subgroup `fav` recorded before the change —
+that is, with `chatsAt` defaulting to `0`. The gesture is pointer events on the
+grip, as in 8a-1; the state was compared with the host document through
+`GET /podgroups/state`.
 
-1. старый документ читается как прежде: `fav` стоит **под** блоком чатов,
-   порядок в карточке — чаты, затем `fav`; `chatsAt` в хосте отсутствует и
-   нормализуется в `0`;
-2. «+ Подгруппа» → имя `drag-test` → Enter: новая карточка появилась **над
-   чатами**, порядок `SUB:drag-test, CHATS, SUB:fav`; в документе хоста
-   `children: ["drag-test", "fav"]`, `chatsAt: 1` — соседняя `fav` осталась под
-   чатами, её место не переехало;
-3. `pointerdown` на грipе `fav`, `pointermove` в **верхнюю** половину блока
-   чатов: у `.pod-chats` появился `data-sub-drop="above"`, у карточек подгрупп
-   `data-sub-drop` нет (линия рисуется на самом блоке), у `fav`
+1. the old document reads as before: `fav` sits **below** the chats block, the
+   order in the card is chats, then `fav`; `chatsAt` is absent on the host and
+   normalizes to `0`;
+2. `+ Subgroup` → the name `drag-test` → Enter: the new card appeared **above the
+   chats**, the order is `SUB:drag-test, CHATS, SUB:fav`; in the host document
+   `children: ["drag-test", "fav"]`, `chatsAt: 1` — the neighbouring `fav` stayed
+   below the chats, its place did not move;
+3. `pointerdown` on the grip of `fav`, `pointermove` into the **upper** half of
+   the chats block: `.pod-chats` got `data-sub-drop="above"`, subgroup cards have
+   no `data-sub-drop` (the line is drawn on the block itself), `fav` has
    `data-dragging="true"`;
-4. `pointerup`: порядок `SUB:drag-test, SUB:fav, CHATS`, в хосте `chatsAt: 2` —
-   `fav` встала над чатами;
-5. повторный бросок в **нижнюю** половину блока: `data-sub-drop="below"`, после
-   `pointerup` порядок `SUB:drag-test, CHATS, SUB:fav`, в хосте `chatsAt: 1` —
-   подгруппа вернулась под чаты;
-6. клавиатура идёт тем же путём: `ArrowUp` на грipе `fav` → порядок
-   `drag-test, fav, чаты`, `chatsAt: 2`; `ArrowDown` — обратно
-   `drag-test, чаты, fav`, `chatsAt: 1`;
-7. уборка вернула исходный вид: `drag-test` удалена двумя кликами, в карточке
-   снова одна `fav` под чатами, в документе `children: ["fav"]`, `chatsAt: 0`
-   (было — поле отсутствовало; `rev` вырос, сами данные те же).
+4. `pointerup`: the order is `SUB:drag-test, SUB:fav, CHATS`, `chatsAt: 2` on the
+   host — `fav` now sits above the chats;
+5. a second drop into the **lower** half of the block: `data-sub-drop="below"`,
+   after `pointerup` the order is `SUB:drag-test, CHATS, SUB:fav`, `chatsAt: 1`
+   on the host — the subgroup is back below the chats;
+6. the keyboard takes the same path: `ArrowUp` on the grip of `fav` → the order
+   `drag-test, fav, CHATS`, `chatsAt: 2`; `ArrowDown` → back to
+   `drag-test, CHATS, fav`, `chatsAt: 1`;
+7. the cleanup restored the original look: `drag-test` was deleted with two
+   clicks, the card again holds a single `fav` below the chats, the document has
+   `children: ["fav"]`, `chatsAt: 0` (before, the field was absent; `rev` grew,
+   the data itself is the same).
 
-## 8b. Заметки: живая проверка
+## 8b. Notes: live check
 
-1. группа с сессией → навести строку → кнопка с листком рядом с pin:
-   `data-has-note="false"`, подпись «Добавить заметку»;
-2. клик → поле `.pod-note-edit` с фокусом и плейсхолдером «Заметка к сессии…»;
-3. Enter → поле исчезает, под строкой остаётся `.pod-note` с текстом,
-   `font-size` 11px против 12px у названия, `data-has-note="true"`;
-4. клик по тексту → то же поле с текущим текстом; правка + Enter → текст
-   обновился (в `localStorage` тоже);
-5. Esc в открытом поле → текст прежний, поле закрыто, панель не закрылась;
-6. перезагрузка страницы → заметка на месте;
-7. перетаскивание/перенос сессии в другую группу → заметка едет с ней;
-8. крестик «убрать из группы» → строка вернулась в обычный список, ключ
-   `notes` в `localStorage` пуст.
+1. a group with a session → hover the row → the sheet button next to the pin:
+   `data-has-note="false"`, the label `Add note`;
+2. a click → a `.pod-note-edit` field with focus and the `Note for the session…`
+   placeholder;
+3. Enter → the field disappears, a `.pod-note` with the text stays under the row,
+   `font-size` 11px against 12px for the name, `data-has-note="true"`;
+4. a click on the text → the same field with the current text; an edit + Enter →
+   the text updated (in `localStorage` too);
+5. `Esc` in an open field → the text is unchanged, the field is closed, the panel
+   did not close;
+6. page reload → the note is still there;
+7. dragging/moving the session into another group → the note travels with it;
+8. the `remove from group` cross → the row returned to the ordinary list, the
+   `notes` key in `localStorage` is empty.
 
-## 8c. Переключение воркспейсов: живая проверка
+## 8c. Switching workspaces: live check
 
-1. правая половина строки воркспейса A открывает панель; в шапке — не подпись,
-   а кнопка `.pod-ws-switch` с шевроном, `aria-haspopup="listbox"`,
+1. the right half of the row of workspace A opens the panel; the header shows not
+   a label but a `.pod-ws-switch` button with a chevron, `aria-haspopup="listbox"`,
    `aria-expanded="false"`;
-2. клик по названию → `.pod-ws-menu` с `role="listbox"`: строки всех живых
-   воркспейсов, у открытого `aria-current="true"` и галочка, справа число
-   групп (`pod-ws-count`); у остальных строк слот галочки пуст;
-3. клик по строке другого воркспейса B → лист закрылся, шапка показывает имя B,
-   в панели группы B (у A они остались своими), счётчик групп в шапке — для B;
-4. откройте форму «Новая группа» в B, откройте лист и переключитесь на A:
-   форма не переехала — панель смонтировалась заново;
-5. `Esc` в открытом листе → закрылся только лист, панель на месте; повторный
-   клик по названию — то же; клик мимо листа, но по панели → лист закрылся;
-6. перезагрузка страницы → панель закрыта (открытый воркспейс — состояние
-   экрана, а не данных), группы и заметки обоих воркспейсов на месте;
-7. удалите воркспейс в сайдбаре → его строка из листа пропала, а запись в
-   `localStorage` чистится нормализацией при следующем чтении.
+2. a click on the name → `.pod-ws-menu` with `role="listbox"`: rows for all live
+   workspaces, the open one has `aria-current="true"` and a checkmark, the number
+   of groups on the right (`pod-ws-count`); the other rows have the checkmark
+   slot empty;
+3. a click on the row of another workspace B → the sheet closed, the header shows
+   the name of B, the panel holds the groups of B (A keeps its own), the group
+   counter in the header is for B;
+4. open the `New group` form in B, open the sheet and switch to A: the form did
+   not travel along — the panel was mounted anew;
+5. `Esc` in an open sheet → only the sheet closed, the panel stays; a second
+   click on the name does the same; a click past the sheet but on the panel → the
+   sheet closed;
+6. page reload → the panel is closed (the open workspace is screen state, not
+   data), the groups and notes of both workspaces are there;
+7. delete a workspace in the sidebar → its row disappears from the sheet, and the
+   record in `localStorage` is cleaned up by normalization on the next read.
 
-## 8d. Настройки из шапки: живая проверка
+## 8d. Settings from the header: live check
 
-1. правая половина строки воркспейса открывает панель; в шапке справа два
-   органа: шестерёнка (`aria-label="Panel settings"` в английской локали,
-   `aria-expanded="false"`) и крестик, между ними 2px; шестерёнка **слева** от
-   крестика;
-2. клик по шестерёнке → `.pod-set-pop` (`role="dialog"`,
-   `aria-label="Groups panel"`): заголовок, ползунок, подсказка, «Reset»;
-   `aria-expanded="true"`; геометрия — 272×166 при `right` 579.2 = правый край
-   кнопки, `left` 307.2 при панели 280…616, то есть поповер целиком внутри
-   панели;
-3. подпись и число на одной строке, ползунок — на своей (ширина 246 из 272):
-   в ряд они не влезают;
-4. подвиньте ползунок на 45% → у панели сразу `data-opacity="45"`,
-   `data-translucent="true"`, фон `color(srgb … / 0.125…)` на обоих слоях,
-   `backdrop-filter: blur(12px) saturate(1.1)`, в `localStorage` —
-   `settings.sidebarOpacity: 0.45`; кнопка «Reset» стала доступной;
-5. «Reset» → 100%, `data-opacity="100"`, кнопка снова `disabled`;
-6. `Esc` при открытом поповере → поповер закрылся, `aria-expanded="false"`,
-   панель на месте (`document.querySelector('.pod-host')` живой);
-7. клик по пустому месту панели (`.pod-foot`) мимо поповера → закрылся только
-   поповер; клик по самому ползунку (`pointerdown` внутри поповера) поповер не
-   закрывает;
-8. повторный клик по шестерёнке закрывает поповер;
-9. Plugins → `podgroups` → Configure показывает тот же экран (общий
-   `SettingsPage`): значение, выставленное шестерёнкой, видно и там.
+1. the right half of the workspace row opens the panel; the header has two
+   controls on the right: a gear (`aria-label="Panel settings"` in the English
+   locale, `aria-expanded="false"`) and a cross, 2px apart; the gear is **left**
+   of the cross;
+2. a click on the gear → `.pod-set-pop` (`role="dialog"`,
+   `aria-label="Groups panel"`): a title, a slider, a hint, `Reset`;
+   `aria-expanded="true"`; the geometry is 272×166 with `right` 579.2 = the right
+   edge of the button, `left` 307.2 with the panel at 280…616, that is, the
+   popover sits entirely inside the panel;
+3. the label and the number share one line, the slider has its own (246 wide out
+   of 272): they do not fit on one row;
+4. move the slider to 45% → the panel immediately gets `data-opacity="45"`,
+   `data-translucent="true"`, the background `color(srgb … / 0.125…)` on both
+   layers, `backdrop-filter: blur(12px) saturate(1.1)`, and in `localStorage` —
+   `settings.sidebarOpacity: 0.45`; the `Reset` button became enabled;
+5. `Reset` → 100%, `data-opacity="100"`, the button is `disabled` again;
+6. `Esc` with the popover open → the popover closed, `aria-expanded="false"`, the
+   panel stays (`document.querySelector('.pod-host')` is alive);
+7. a click on an empty spot of the panel (`.pod-foot`) past the popover → only
+   the popover closed; a click on the slider itself (`pointerdown` inside the
+   popover) does not close the popover;
+8. a second click on the gear closes the popover;
+9. Plugins → `podgroups` → Configure shows the same screen (the shared
+   `SettingsPage`): the value set with the gear is visible there too.
 
-## 8e. Порядок групп, статус строки и «ещё»: живая проверка (2026-12-04)
+## 8e. Group order, row status and "more": live check (2026-12-04)
 
-Страница `http://127.0.0.1:3080` после перезагрузки (клиентский бандл), живой
-воркспейс `echo-assistant`, шесть групп (`science`, `LLM learning`, `ml-lab`,
-`ARCHIVE`, `cyber analysis`, `neuron-explorer`), шесть сессий в них:
+The page at `http://127.0.0.1:3080` after a reload (the client bundle), live
+workspace `example`, six groups (`science`, `LLM learning`, `ml-lab`,
+`ARCHIVE`, `cyber analysis`, `neuron-explorer`), six sessions in them:
 
-1. панель открывается правой половиной строки воркспейса; в полосе над списком
-   `+ New group` и селектор `Manual` (значение по умолчанию), у каждой строки —
-   `pod-session-time` с подписью шкалы ядра (`1mo`, `3h`, `24d`, `12d`, `26d`),
-   у каждой — `pod-session-arch` и `pod-session-more`;
-2. статус: у всех шести строк `data-status="idle"` (сейчас ничего не идёт —
-   обычный сайдбар тоже не рисует точек). Чтобы проверить вид, в живые ячейки
-   подставили ту же разметку: спиннер `ongoing` (светлое кольцо с дугой),
-   зелёная `done`, жёлтая `warning` — цвета и выравнивание совпали с
-   `StateDot` ядра;
-3. порядок: `created` → `ml-lab, neuron-explorer, LLM learning, ARCHIVE,
+1. the panel opens from the right half of the workspace row; in the strip above
+   the list there are `+ New group` and the `Manual` selector (the default
+   value), every row has `pod-session-time` with the core's scale label (`1mo`,
+   `3h`, `24d`, `12d`, `26d`), and every one has `pod-session-arch` and
+   `pod-session-more`;
+2. status: all six rows have `data-status="idle"` (nothing is running right now —
+   the ordinary sidebar draws no dots either). To check the look, the same markup
+   was substituted into the live cells: an `ongoing` spinner (a light ring with an
+   arc), a green `done`, a yellow `warning` — the colors and the alignment matched
+   the core's `StateDot`;
+3. order: `created` → `ml-lab, neuron-explorer, LLM learning, ARCHIVE,
    cyber analysis, science`; `updated` → `LLM learning, ml-lab,
-   neuron-explorer, ARCHIVE, cyber analysis, science`; `manual` вернул исходный
-   `science, LLM learning, ml-lab, ARCHIVE, cyber analysis, neuron-explorer`;
-   у грipов в датах `data-locked="true"`, подсказка «Switch to Manual to
-   drag groups»;
-4. «ещё»: клик по кнопке открывает штатное меню ядра под ней (`x 568`, `y 221`
-   при кнопке на `568×199`), пункты — `Favorite, Unpin session, Rename, Fork
-   session, Copy Session ID, Open in, Move to workspace, Archive session,
-   Delete session`; `elementFromPoint` на пересечении с панелью возвращает
-   меню (оно выше); клик по «Copy Session ID» закрыл меню, панель осталась;
-   клик мимо панели по-прежнему её закрывает. Пункты действуют по-настоящему:
-   «Pin session» реально закрепил сессию на хосте (следующее открытие меню
-   показало «Unpin session»), «Unpin session» вернул её — панель пережила оба
-   клика. Пункт pin в меню — общий пин ядра (он виден в обычном списке), а
-   канцелярская кнопка в строке — pin группы: это разные вещи, и обе остаются;
-5. архив: клик по `pod-session-arch` у «Ограничение gh для агентов» →
-   `data-archived="true"`, кнопка «Unarchive session», подсказка названия
-   «Archived: unarchive to open», открытие с такой строки не срабатывает;
-   повторный клик → `data-archived="false"`, состояние хоста вернулось;
-6. блок «остановить и заархивировать» и `pod-notice` проверены вставкой той же
-   разметки в панель (живой работы в сессиях не было): заголовок, подсказка,
-   `Cancel` и красная «Stop and archive» влезают в 336px без переносов,
-   уведомление читается.
+   neuron-explorer, ARCHIVE, cyber analysis, science`; `manual` returned the
+   original `science, LLM learning, ml-lab, ARCHIVE, cyber analysis,
+   neuron-explorer`; in the date modes the grips have `data-locked="true"` and
+   the tooltip is `Switch to Manual to drag groups`;
+4. "more": a click on the button opens the stock core menu under it (`x 568`,
+   `y 221` with the button at `568×199`), the items are `Favorite, Unpin session,
+   Rename, Fork session, Copy Session ID, Open in, Move to workspace, Archive
+   session, Delete session`; `elementFromPoint` at the intersection with the
+   panel returns the menu (it is on top); a click on `Copy Session ID` closed the
+   menu while the panel stayed; a click past the panel still closes it. The items
+   act for real: `Pin session` actually pinned the session on the host (the next
+   opening of the menu showed `Unpin session`), `Unpin session` brought it back —
+   the panel survived both clicks. The pin item in the menu is the core's shared
+   pin (it is visible in the ordinary list), while the pushpin button in the row
+   is the group pin: these are different things, and both stay;
+5. archive: a click on `pod-session-arch` of "gh limit for agents" →
+   `data-archived="true"`, the button reads `Unarchive session`, the name tooltip
+   is `Archived: unarchive to open`, opening from such a row does not work; a
+   second click → `data-archived="false"`, the host state returned;
+6. the "stop and archive" block and `pod-notice` were checked by inserting the
+   same markup into the panel (no live work was running in the sessions): the
+   title, the hint, `Cancel` and the red `Stop and archive` fit into 336px
+   without wrapping, the notification is readable.
 
-## 9. Настройки: два входа, один экран
+## 9. Settings: two entry points, one screen
 
-Единственная настройка плагина — непрозрачность второго сайдбара. Она живёт в
-браузере (та же запись `localStorage`, что и группы), поэтому host-половина
-осталась пустой: заводить `Config` в `lib/index.js` ради `props.form` не нужно
-и нельзя — карточка обязана работать при `form === undefined`.
+The plugin's only setting is the opacity of the second sidebar. It lives in the
+browser (the same `localStorage` record as the groups), so the host half stayed
+empty: adding a `Config` in `lib/index.js` for the sake of `props.form` is
+neither necessary nor allowed — the card must work with `form === undefined`.
 
-Входов два: карточка строки плагина в Plugins (ниже) и шестерёнка в шапке
-панели (§4b). Оба рендерят `SettingsPage`; карточка добавляет к ней проекции
-`summary`/`page`, поповер — заголовок и рамку. Тест сверяет разметку ползунка в
-обеих проекциях, чтобы входы не разъехались.
+There are two entry points: the plugin row card in Plugins (below) and the gear
+in the panel header (§4b). Both render `SettingsPage`; the card adds the
+`summary`/`page` views to it, the popover adds a title and a frame. A test
+compares the slider markup in both views so that the entry points do not drift
+apart.
 
-Место в UI — слот `plugins.row.config`:
+The place in the UI is the `plugins.row.config` slot:
 
 ```js
 scope.slots.inject('plugins.row.config', function () {
@@ -1346,150 +1454,159 @@ scope.slots.inject('plugins.row.config', function () {
 })
 ```
 
-- `key` — это `rowConfigKey(bundle, rowId)` ядра, то есть
-  `<имя пакета>#<id строки>`; `id` строки берётся из `cordis.patch.yml`
-  (`podgroups`). С другим ключом менеджер плагинов не покажет ни строку
-  конфигурации, ни страницу — молча, без ошибки.
-- Менеджер плагинов вызывает карточку дважды с разным `view`:
-  `summary` — компактная строка в списке (здесь только текст, никаких
-  интерактивных элементов: клик по строке открывает страницу) и
-  `page` — сама страница настроек. Обе проекции — один компонент.
-- `summary` рисуется только если у строки плагина нет `description`
-  (иначе ядро показывает описание) — это поведение ядра, не наше.
+- `key` is the core's `rowConfigKey(bundle, rowId)`, that is
+  `<package name>#<row id>`; the row `id` comes from `cordis.patch.yml`
+  (`podgroups`). With any other key the plugin manager shows neither the
+  configuration row nor the page — silently, without an error.
+- The plugin manager calls the card twice with a different `view`:
+  `summary` — a compact row in the list (text only here, no interactive
+  elements: a click on the row opens the page) and `page` — the settings page
+  itself. Both views are one component.
+- `summary` is drawn only if the plugin row has no `description` (otherwise the
+  core shows the description) — that is core behavior, not ours.
 
-Значение — `settings.sidebarOpacity`, диапазон 30…100% шагом 5%, по умолчанию
-100%. Нормализация прижимает любое число к диапазону, нечисло и отсутствие
-поля дают 100%, поэтому старая запись `{v:1, workspaces}` читается без
-миграции.
+The value is `settings.sidebarOpacity`, the range is 30…100% in steps of 5%, the
+default is 100%. The normalization clamps any number to the range, a non-number
+and a missing field yield 100%, so an old `{v:1, workspaces}` record reads
+without a migration.
 
-**Фон — два слоя, потому что токены темы полупрозрачные.**
+**The background is two layers, because the theme tokens are semi-transparent.**
 
 ```css
-/* 100% — сплошная панель */
+/* 100% — a solid panel */
 background: linear-gradient(var(--dsw-specific-sidebar-fill,transparent),
                             var(--dsw-specific-sidebar-fill,transparent)),
             var(--dsw-alias-bg-layer-1,#181e1f);
-/* X% — процент применяется к обоим слоям */
+/* X% — the percentage applies to both layers */
 background: linear-gradient(color-mix(in srgb, var(--dsw-specific-sidebar-fill,transparent) X%, transparent),
                             color-mix(in srgb, var(--dsw-specific-sidebar-fill,transparent) X%, transparent)),
             color-mix(in srgb, var(--dsw-alias-bg-layer-1,#181e1f) X%, transparent);
 ```
 
-Живой замер темы: `--dsw-specific-sidebar-fill` = `rgba(13,18,19,.28)`,
-`--dsw-alias-bg-base` = `rgba(15,20,21,.62)` (тоже прозрачный!),
-`--dsw-alias-bg-layer-1` = `#181e1f` — единственный сплошной из этой семьи.
-Поэтому версия «при 100% инлайн-фон не ставится, и панель выглядит как сплошной
-токен» на деле давала 28% плотности: чат читался сквозь панель. Теперь цвет
-сайдбара лежит на опаковой подложке: тема сохраняется, панель плотная.
+A live measurement of the theme: `--dsw-specific-sidebar-fill` =
+`rgba(13,18,19,.28)`, `--dsw-alias-bg-base` = `rgba(15,20,21,.62)` (transparent
+too!), `--dsw-alias-bg-layer-1` = `#181e1f` — the only opaque one of this family.
+That is why the version "at 100% no inline background is set, and the panel looks
+like a solid token" actually gave 28% density: the chat was readable through the
+panel. Now the sidebar color sits on an opaque underlay: the theme is preserved,
+the panel is dense.
 
-Процент в прозрачном режиме применяется к **обоим** слоям
-(`color-mix` для подложки и для fill). Иначе слайдер был бы почти бинарным:
-0.95 давало бы те же ~27%, что и 0.28-токен при 100%, а «100%» — сплошной
-цвет, и переход между ними был бы скачком. Плюс `backdrop-filter: blur(12px)
-saturate(1.1)` — только при значении меньше 100% (`data-translucent="true"`),
-иначе фильтр тратится впустую.
+In translucent mode the percentage is applied to **both** layers (`color-mix` for
+the underlay and for the fill). Otherwise the slider would be almost binary: 0.95
+would give the same ~27% as the 0.28 token at 100%, while "100%" is a solid
+color, and the step between them would be a jump. On top of that,
+`backdrop-filter: blur(12px) saturate(1.1)` only with a value below 100%
+(`data-translucent="true"`), otherwise the filter is spent for nothing.
 
-CSS-фон `.pod-host` по умолчанию собран из тех же двух слоёв, поэтому и
-запасной вариант (браузер без `color-mix`) сплошной: панель просто не станет
-прозрачнее 100%, а не начнёт просвечивать.
+The default CSS background of `.pod-host` is built from the same two layers, so
+the fallback (a browser without `color-mix`) is solid as well: the panel simply
+will not become more transparent than 100% instead of starting to show through.
 
-Правки обязаны переносить дальше не только `workspaces`: `withWorkspace`,
-`pruneMoved`, `rememberSeen` и `setSidebarOpacity` собирают состояние полями
-`{ v, workspaces, settings }` и без явного переноса теряли бы `settings`,
-`seen` и `sorts` при первом же создании группы или записи реестра. Тест это
-держит.
+Edits must carry more than `workspaces` forward: `withWorkspace`, `pruneMoved`,
+`rememberSeen` and `setSidebarOpacity` assemble the state from the fields
+`{ v, workspaces, settings }`, and without an explicit carry-over they would lose
+`settings`, `seen` and `sorts` on the very first group creation or registry
+write. A test holds this.
 
-## 10. Проверка
+## 10. Checking
 
 ```sh
 node --check lib/index.js && node --check lib/store.js && node --check lib/client.js
 node --test "test/*.test.js"
 ```
 
-Тесты доказывают без браузера: формат бандла, `inject`, словари (наборы ключей
-совпадают), хранение на хосте (файл документа: атомарная запись, `rev`+CAS,
-битый файл и чужая версия откладываются в `.bak`, потолок `maxBytes`, маршруты
-`/podgroups/state` и `/podgroups/save` со статусами 200/400/409/413/405 и
-проверкой `guardedServer`; клиент: `syncPlan`, `mergeStates`, миграция из
-`localStorage`, объединение при 409, дебаунс одной записи, работа без маршрутов
-и без `window.location`), нормализацию хранилища и настроек (диапазон, нечисло, старая запись
-без `settings`), фон панели (100% — опаковая подложка `bg-layer-1` плюс fill
-темы и ни одного прозрачного слоя; 30…95% — `color-mix` на обоих слоях,
-`data-translucent` по проценту в отрендеренной панели), fuzzy-фильтр, все
-переходы состояния
-(создание/назначение/снятие/переименование/цвет/удаление/перестановка),
-сохранение `settings` при правках групп, `pruneMoved`,
-`hiddenSessionIds`/`hiddenCss`, сортировку строк группы во всех трёх
-порядках, приоритет закреплённых над порядком, взаимоисключение избранного и
-групп, снятие pin при переносе и удалении группы, прятанье избранного (и
-непрятанье `blank`), реестр `seen` (пишутся только свежие сессии, старые
-выбрасываются), карту `sorts` (мусор и чужие группы отбрасываются), геометрию
-поповера, регистрацию `plugins.row.config` (ключ и проекции `summary`/`page`
-без `form`), две записи полосы строки (`podgroups-fav` 240 и
-`podgroups-send` 250), отсутствие у карточки избранного грipа/удаления,
-разбор `data-row-key` и payload перетаскивания (`sessionIdOfRowKey`,
-`droppableSessionId`), обработчики броска (назначение в группу/избранное,
-отказ чужому воркспейсу), «панель не закрывается на pointerdown по строке
-сессии», смену цвета после создания (заметная цель клика, единственный вход в
-палитру — кружок в шапке, отсутствие `DropletGlyph` и второй кнопки в полосе
-действий, подпись палитры, маркер в поповере), подгруппы (создание наверх
-группы (выше чатов), общее пространство id, нормализацию `children` с дублями и
-мусором, переименование/цвет/удаление узла, каскад удаления группы, счётчик
-«свои + подгруппы», плоский список узлов для поповера, вложенную карточку без
-атрибута перестановки групп, перестановку подгрупп своим грipом
-(`moveSubgroupIn`: внутри группы, no-op на себя, чужая группа и чужой
-воркспейс не двигаются), границу чатов `chatsAt` (старый документ → 0,
-нормализацию мусора и краёв, перенос `above`/`below` через блок чатов,
-сохранение стороны без `side`, сдвиг границы при удалении подгруппы, свежий
-порядок в отрендеренной панели по обе стороны блока), форму «+ Подгруппа»), свёрнутость карточек (клик по имени — переключатель,
-`onDoubleClick` нет ни в одном обработчике, переименование осталось за
-карандашом; карта `collapsed`: включение/выключение, no-op на выдуманный узел и
-воркспейс, избранное как узел, нормализация «без адресата» и не-`true`,
-выживание после правок имени/цвета/порядка/перестановки/удаления и
-незнакомого поля состояния, снятие ключей при удалении узла, сведение карт при
-объединении снимков, и рендер панели: свёрнутая группа прячет свои сессии,
-подгруппы и «+ Подгруппа», свёрнутая подгруппа — только свои сессии), выделение
-имени (гасится только второй и следующий `mousedown` — `detail > 1`, первый
-остаётся; клик при непустом выделении карточку не переключает; у `.pod-name` нет
-`user-select: none`; `hasTextSelection` понимает пустое и пробельное выделение
-как «ничего не выделено»), заметки (запись/правка/снятие пустым
-текстом, нормализацию краёв и переводов строк, отказ сессии вне группы,
-сохранение при переименовании/цвете/перестановке/подгруппе/pin, снятие при
-уходе из группы, избранном, удалении узла и `pruneMoved`, поле `note` в строках
-сессий, `noteOf`), строки листа воркспейсов (`workspaceChoices`: порядок
-сайдбара, имя по умолчанию, число групп, отметка открытого, битый снимок,
-пустое состояние и отсутствие записи), разметку листа (`role="listbox"`,
-`aria-current` у открытого, галочка только у него, счётчик групп, пустой
-список), кнопку-название в шапке в двух проекциях (несколько воркспейсов —
-кнопка с `aria-expanded` и шевроном, один — подпись), перемонтирование панели
-по `key` и закрытие листа кликом мимо и `Esc` без закрытия панели, настройки
-из шапки (шестерёнка рядом с крестиком с `aria-haspopup="dialog"` и
-`aria-expanded`, попап отдаёт тот же `SettingsPage`: `role="dialog"`,
-диапазон 30…100 шагом 5, `value`/процент по текущей настройке, `disabled` у
-«Сбросить» только на 100%), взаимное закрытие листа и настроек, общий
-`useSheetDismiss` (клик мимо и `Esc` в capture-фазе с `stopPropagation`),
-и CSS-инварианты (делитель половины, линия
-группы, селектор порядка, pin, z-index поповера, прозрачный фон, подсветка
-цели броска, отступ вложенных карточек, `data-depth` в поповере, строка сессии
-колонкой, заметка мельче названия, отсутствие хешированных классов ядра),
-порядок карточек групп (`GROUP_SORT_MODES`, `isGroupSort`, отказ мусору и
-чужому воркспейсу, `manual` не пишется в документ, нормализация и сведение
-карты `groupSorts`, `nodeStamps` по сессиям и подгруппам, `arrangeGroups`:
-порядок массива в manual, даты новыми сверху, ничьи по ручному порядку; даты
-`createdAt`/`touchedAt` при создании группы/подгруппы и при
-переименовании/цвете/членстве; в отрендеренной панели — селектор `pod-gsort`
-с выбранным режимом, порядок карточек в `created` и `data-locked` у грipa,
-выход `beginDrag`/`moveByKeyboard` в датах), строку сессии (`relativeTime` с
-порогами ядра, `timeLabel`, `stampText`, `sessionStatusOf`: приоритет
-ожидание → работа → «закончила, но не открыта» → idle и разбор `kind`;
-`buildSessionRows` с архивными id; в разметке — `data-status`, спиннер,
-`pod-session-time`, архивная кнопка с «Unarchive» и `data-archived`, кнопка
-`pod-session-more` из фабрики на цель `session`, отсутствие точки и «ещё» без
-стандартных пропсов; `archiveActivityOf` и путь `stopActivity`; `status.compact.*` замещает
-счётчик у ожидающих сессий и не появляется у идущей/свободной), исключение
-`[role="menu"]` из закрытия панели и стили новых элементов (точка, спиннер,
-счётчик, архив, «ещё», `pod-gsort`, `pod-ask`, `pod-notice`, замок грipa,
-отсутствие чужих префиксов).
+The tests prove without a browser: the bundle format, `inject`, the dictionaries
+(the key sets match), host-side storage (the document file: an atomic write,
+`rev`+CAS, a corrupt file and a foreign version are stashed into `.bak`, the
+`maxBytes` ceiling, the routes `/podgroups/state` and `/podgroups/save` with the
+statuses 200/400/409/413/405 and the `guardedServer` check; the client: `syncPlan`,
+`mergeStates`, the migration from `localStorage`, the merge on 409, the debounce
+of a single write, working without routes and without `window.location`), the
+normalization of the store and of the settings (the range, a non-number, an old
+record without `settings`), the panel background (100% — the opaque `bg-layer-1`
+underlay plus the theme fill and not a single transparent layer; 30…95% —
+`color-mix` on both layers, `data-translucent` by the percentage in the rendered
+panel), the fuzzy filter, all the state transitions
+(create/assign/remove/rename/color/delete/reorder), keeping `settings` across
+group edits, `pruneMoved`, `hiddenSessionIds`/`hiddenCss`, the sorting of a
+group's rows in all three orders, the priority of pinned over the order, the
+mutual exclusion of favorites and groups, unpinning on move and on group
+deletion, hiding favorites (and not hiding `blank`), the `seen` registry (only
+fresh sessions are written, old ones are dropped), the `sorts` map (junk and
+foreign groups are discarded), the popover geometry, the registration of
+`plugins.row.config` (the key and the `summary`/`page` views without `form`), the
+two entries of the row strip (`podgroups-fav` 240 and `podgroups-send` 250), the
+absence of a grip/deletion on the favorites card, the parsing of `data-row-key`
+and the drag payload (`sessionIdOfRowKey`, `droppableSessionId`), the drop
+handlers (assignment to a group/favorites, refusal to a foreign workspace), "the
+panel does not close on a pointerdown on a session row", the color change after
+creation (a noticeable click target, the single entry into the palette — the dot
+in the header, the absence of `DropletGlyph` and of a second button in the action
+strip, the palette label, the marker in the popover), subgroups (creation on top
+of the group (above the chats), a shared id space, the normalization of
+`children` with duplicates and junk, renaming/color/deletion of a node, the
+cascade of group deletion, the "own + subgroups" counter, the flat list of nodes
+for the popover, the nested card without the group-reorder attribute, the
+reordering of subgroups by their own grip (`moveSubgroupIn`: inside a group, a
+no-op onto itself, a foreign group and a foreign workspace do not move), the
+chats boundary `chatsAt` (an old document → 0, the normalization of junk and of
+the edges, moving `above`/`below` across the chats block, preserving the side
+without `side`, shifting the boundary when a subgroup is deleted, the fresh order
+in the rendered panel on both sides of the block), the `+ Subgroup` form), the
+collapsed state of cards (a click on the name toggles, `onDoubleClick` is in no
+handler, renaming stays with the pencil; the `collapsed` map: enabling/disabling,
+a no-op for an invented node and for the workspace, favorites as a node, the
+normalization of "no addressee" and of a non-`true`, survival across edits of
+name/color/order/reorder/deletion and an unknown state field, the removal of keys
+when a node is deleted, the merging of the maps when snapshots are merged, and
+the panel render: a collapsed group hides its sessions, subgroups and
+`+ Subgroup`, a collapsed subgroup only its sessions), the selection of the name
+(only the second and the following `mousedown` is suppressed — `detail > 1`, the
+first one stays; a click with a non-empty selection does not toggle the card;
+`.pod-name` has no `user-select: none`; `hasTextSelection` understands an empty
+and a whitespace-only selection as "nothing is selected"), notes
+(writing/editing/removal with empty text, the normalization of the edges and of
+line breaks, the refusal of a session outside a group, preservation across
+renaming/color/reorder/subgroup/pin, removal on leaving the group, on favorites,
+on node deletion and on `pruneMoved`, the `note` field in session rows,
+`noteOf`), the workspace sheet rows (`workspaceChoices`: sidebar order, the
+default name, the number of groups, the mark of the open one, a corrupt
+snapshot, the empty state and the absence of a record), the sheet markup
+(`role="listbox"`, `aria-current` on the open one, a checkmark only there, the
+group counter, an empty list), the name button in the header in two views
+(several workspaces — a button with `aria-expanded` and a chevron, one — a
+label), the remount of the panel by `key` and the closing of the sheet by a click
+past it and by `Esc` without closing the panel, the settings from the header (the
+gear next to the cross with `aria-haspopup="dialog"` and `aria-expanded`, the
+popup renders the same `SettingsPage`: `role="dialog"`, the range 30…100 in steps
+of 5, `value`/percentage by the current setting, `disabled` on `Reset` only at
+100%), the mutual closing of the sheet and the settings, the shared
+`useSheetDismiss` (a click past and `Esc` in the capture phase with
+`stopPropagation`), and the CSS invariants (the half divider, the group line, the
+order selector, the pin, the popover z-index, the transparent background, the
+highlight of the drop target, the indent of nested cards, `data-depth` in the
+popover, the session row as a column, the note smaller than the name, the absence
+of hashed core classes), the order of group cards (`GROUP_SORT_MODES`,
+`isGroupSort`, refusal of junk and of a foreign workspace, `manual` is not
+written into the document, the normalization and merging of the `groupSorts` map,
+`nodeStamps` by sessions and subgroups, `arrangeGroups`: the array order in
+manual, dates newest first, ties by the manual order; the dates
+`createdAt`/`touchedAt` on group/subgroup creation and on
+renaming/color/membership; in the rendered panel — the `pod-gsort` selector with
+the chosen mode, the card order in `created` and `data-locked` on the grip,
+`beginDrag`/`moveByKeyboard` bailing out in the date modes), the session row
+(`relativeTime` with the core thresholds, `timeLabel`, `stampText`,
+`sessionStatusOf`: the priority waiting → running → "finished, but not opened" →
+idle and the parsing of `kind`; `buildSessionRows` with archived ids; in the
+markup — `data-status`, the spinner, `pod-session-time`, the archive button with
+`Unarchive` and `data-archived`, the `pod-session-more` button from the factory
+on the `session` target, the absence of the dot and of "more" without the
+standard props; `archiveActivityOf` and the `stopActivity` path; `status.compact.*`
+replaces the counter of waiting sessions and does not appear on a running/free
+one), the exclusion of `[role="menu"]` from closing the panel and the styles of
+the new elements (the dot, the spinner, the counter, the archive, "more",
+`pod-gsort`, `pod-ask`, `pod-notice`, the grip lock, the absence of foreign
+prefixes).
 
-Живая проверка — страница харнесса; пошаговый сценарий в
-[README](../README.md), раздел «Проверка».
+The live check is the harness page; the step-by-step scenario is in the
+[README](../README.md), the "Tests" section.
